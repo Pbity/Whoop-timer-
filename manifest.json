@@ -1,7 +1,7 @@
 {
-  "name": "WhoopTimer FPV v2.0",
+  "name": "WhoopTimer FPV v2.1",
   "short_name": "WhoopTimer",
-  "description": "Wizyjny Lap Timer FPV dla Whoopów ze zdalnym sterowaniem z laptopa (MQTT)",
+  "description": "Lap Timer FPV dla Whoopów z fuzją Audio+Wideo, WebCodecs i zdalną konsolą na laptopie",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

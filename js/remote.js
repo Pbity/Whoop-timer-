@@ -12,6 +12,11 @@ export class RemoteLink {
     const cleanCode = (roomCode || '').trim().toUpperCase();
     if (!cleanCode) return;
 
+    if (typeof window.mqtt === 'undefined') {
+      if (onStatusChange) onStatusChange('error', 'Brak biblioteki MQTT (sprawdź internet/AdBlock)');
+      return;
+    }
+
     this.roomCode = cleanCode;
     this.onStatusChange = onStatusChange;
     this.onMessage = onMessage;
@@ -50,7 +55,7 @@ export class RemoteLink {
     client.on('message', (_topic, payload) => {
       try {
         const msg = JSON.parse(payload.toString());
-        if (msg.senderId === this.deviceId) return; // Ignore own echo
+        if (msg.senderId === this.deviceId) return;
         if (this.onMessage) this.onMessage(msg);
       } catch (e) {}
     });

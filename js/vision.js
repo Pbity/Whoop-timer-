@@ -13,9 +13,13 @@ export class GateVisionEngine {
 
     this.bgLuma = null;
     this.facingMode = 'environment';
-    // Default to 30 FPS @ 640x480 for rock-solid stability on Android Chrome
     this.targetFps = 30;
     this.targetRes = '640x480';
+    this.useWebCodecs = false; // Experimental mode 2 (MediaStreamTrackProcessor)
+    this.webCodecsSupported = typeof window !== 'undefined' && 'MediaStreamTrackProcessor' in window;
+    this.webCodecsReader = null;
+    this.webCodecsActive = false;
+    this.ycBuf = null;
 
     this.roi = { x: 15, y: 15, w: 70, h: 70 };
     this.pixelDiffThreshold = 28;
@@ -44,6 +48,11 @@ export class GateVisionEngine {
   }
 
   stopCamera() {
+    this.webCodecsActive = false;
+    if (this.webCodecsReader) {
+      this.webCodecsReader.cancel().catch(() => {});
+      this.webCodecsReader = null;
+    }
     if (this.video.srcObject) {
       this.video.srcObject.getTracks().forEach((t) => t.stop());
       this.video.srcObject = null;
@@ -91,9 +100,151 @@ export class GateVisionEngine {
       this.bgLuma = null;
       this.ringBuffer = [];
       this.frameTimestamps = [];
-      return { ok: true, settings: this.streamSettings, maxCapFps: this.maxCapFps };
+
+      if (this.useWebCodecs && this.webCodecsSupported) {
+        this._startWebCodecsLoop(track);
+      }
+
+      return {
+        ok: true,
+        settings: this.streamSettings,
+        maxCapFps: this.maxCapFps,
+        webCodecsActive: this.webCodecsActive
+      };
     } catch (err) {
       return { ok: false, error: err.message || 'Brak dostępu do kamery' };
+    }
+  }
+
+  _startWebCodecsLoop(track) {
+    try {
+      const processor = new window.MediaStreamTrackProcessor({ track });
+      const reader = processor.readable.getReader();
+      this.webCodecsReader = reader;
+      this.webCodecsActive = true;
+
+      const pump = async () => {
+        while (this.webCodecsActive) {
+          let result;
+          try {
+            result = await reader.read();
+          } catch (e) {
+            break;
+          }
+          if (result.done || !result.value) break;
+          const frame = result.value;
+          const nowPerf = performance.now();
+          try {
+            await this._processWebCodecsFrame(frame, nowPerf);
+          } catch (e) {
+            // Fallback silently if format unsupported
+          } finally {
+            frame.close();
+          }
+        }
+        this.webCodecsActive = false;
+      };
+      pump();
+    } catch (e) {
+      this.webCodecsActive = false;
+    }
+  }
+
+  async _processWebCodecsFrame(frame, nowPerf) {
+    this.frameTimestamps.push(nowPerf);
+    while (this.frameTimestamps.length > 0 && nowPerf - this.frameTimestamps[0] > 1000) {
+      this.frameTimestamps.shift();
+    }
+    this.measuredFps = this.frameTimestamps.length;
+    this.lastFramePerfMs = nowPerf;
+
+    const fw = frame.codedWidth;
+    const fh = frame.codedHeight;
+    if (!fw || !fh) return;
+
+    const allocSize = frame.allocationSize();
+    if (!this.ycBuf || this.ycBuf.byteLength < allocSize) {
+      this.ycBuf = new Uint8Array(allocSize);
+    }
+    const layout = await frame.copyTo(this.ycBuf);
+    const yStride = (layout && layout[0] && layout[0].stride) ? layout[0].stride : fw;
+    const yOffset = (layout && layout[0] && layout[0].offset) ? layout[0].offset : 0;
+
+    // Sample directly onto our 96x54 grid from the raw Y (luma) plane!
+    const size = this.procW * this.procH;
+    const isCalibrating = !this.bgLuma;
+    if (isCalibrating) {
+      this.bgLuma = new Float32Array(size);
+    }
+
+    const rx = Math.floor((this.roi.x / 100) * this.procW);
+    const ry = Math.floor((this.roi.y / 100) * this.procH);
+    const rw = Math.max(4, Math.min(this.procW - rx, Math.floor((this.roi.w / 100) * this.procW)));
+    const rh = Math.max(4, Math.min(this.procH - ry, Math.floor((this.roi.h / 100) * this.procH)));
+
+    const stepX = fw / this.procW;
+    const stepY = fh / this.procH;
+
+    if (isCalibrating) {
+      for (let py = 0; py < this.procH; py++) {
+        const sy = Math.min(fh - 1, Math.floor(py * stepY));
+        const srcRow = yOffset + sy * yStride;
+        const dstRow = py * this.procW;
+        for (let px = 0; px < this.procW; px++) {
+          const sx = Math.min(fw - 1, Math.floor(px * stepX));
+          this.bgLuma[dstRow + px] = this.ycBuf[srcRow + sx];
+        }
+      }
+      return;
+    }
+
+    let changed = 0;
+    let sampled = 0;
+    const thresh = this.pixelDiffThreshold;
+
+    for (let y = 0; y < rh; y++) {
+      const py = ry + y;
+      const sy = Math.min(fh - 1, Math.floor(py * stepY));
+      const srcRow = yOffset + sy * yStride;
+      const bgRow = py * this.procW;
+      for (let x = 0; x < rw; x++) {
+        const px = rx + x;
+        const sx = Math.min(fw - 1, Math.floor(px * stepX));
+        const luma = this.ycBuf[srcRow + sx];
+        if (Math.abs(luma - this.bgLuma[bgRow + px]) >= thresh) {
+          changed++;
+        }
+        sampled++;
+      }
+    }
+
+    const motionPercent = sampled > 0 ? (changed / sampled) * 100 : 0;
+    this.lastMotionPercent = motionPercent;
+
+    if (this.autoAdaptBg && motionPercent < this.triggerAreaPercent * 0.4) {
+      const alpha = 0.015;
+      for (let y = 0; y < rh; y++) {
+        const py = ry + y;
+        const sy = Math.min(fh - 1, Math.floor(py * stepY));
+        const srcRow = yOffset + sy * yStride;
+        const bgRow = py * this.procW;
+        for (let x = 0; x < rw; x++) {
+          const px = rx + x;
+          const sx = Math.min(fw - 1, Math.floor(px * stepX));
+          const luma = this.ycBuf[srcRow + sx];
+          this.bgLuma[bgRow + px] = this.bgLuma[bgRow + px] * (1 - alpha) + luma * alpha;
+        }
+      }
+    }
+
+    if (this.onFrameProcessed) {
+      this.onFrameProcessed({
+        nowPerf,
+        motionPercent,
+        measuredFps: this.measuredFps,
+        rx, ry, rw, rh,
+        source: 'webcodecs'
+      });
     }
   }
 
@@ -108,6 +259,10 @@ export class GateVisionEngine {
   }
 
   calibrateBackground() {
+    if (this.webCodecsActive) {
+      this.bgLuma = null; // Next WebCodecs frame will immediately capture clean background
+      return true;
+    }
     if (this.video.readyState < 2) return false;
     this.procCtx.drawImage(this.video, 0, 0, this.procW, this.procH);
     const img = this.procCtx.getImageData(0, 0, this.procW, this.procH).data;
@@ -128,7 +283,7 @@ export class GateVisionEngine {
 
   _scheduleNext() {
     if (!this.running) return;
-    if (this.useRVFC && !this.video.paused && this.video.readyState >= 2) {
+    if (!this.webCodecsActive && this.useRVFC && !this.video.paused && this.video.readyState >= 2) {
       this.video.requestVideoFrameCallback((now) => this._tick(now));
     } else {
       requestAnimationFrame((now) => this._tick(now));
@@ -137,6 +292,21 @@ export class GateVisionEngine {
 
   _tick(nowPerf) {
     if (!this.running) return;
+
+    // If WebCodecs is handling vision frames, this rAF only keeps UI timer smooth
+    if (this.webCodecsActive) {
+      if (this.onFrameProcessed) {
+        this.onFrameProcessed({
+          nowPerf,
+          motionPercent: this.lastMotionPercent,
+          measuredFps: this.measuredFps,
+          rx: 0, ry: 0, rw: 0, rh: 0,
+          source: 'ui_tick'
+        });
+      }
+      this._scheduleNext();
+      return;
+    }
 
     if (this.video.readyState >= 2 && this.video.videoWidth > 0 && !this.video.paused) {
       this.frameTimestamps.push(nowPerf);
@@ -225,23 +395,24 @@ export class GateVisionEngine {
           nowPerf,
           motionPercent,
           measuredFps: this.measuredFps,
-          rx, ry, rw, rh
+          rx, ry, rw, rh,
+          source: 'canvas'
         });
       }
     } else if (this.onFrameProcessed) {
-      // Keep UI clock ticking in Console/Laptop mode when camera is off
       this.onFrameProcessed({
         nowPerf,
         motionPercent: 0,
         measuredFps: 0,
-        rx: 0, ry: 0, rw: 0, rh: 0
+        rx: 0, ry: 0, rw: 0, rh: 0,
+        source: 'idle'
       });
     }
 
     this._scheduleNext();
   }
 
-  drawOverlay(isArmed, isTriggered, isCooldown) {
+  drawOverlay(isArmed, isTriggered, isCooldown, audioWindowOpen = false) {
     if (this.overlay.width !== 240) {
       this.overlay.width = 240;
       this.overlay.height = 135;
@@ -256,10 +427,11 @@ export class GateVisionEngine {
     let color = '#64748b';
     if (isTriggered) color = '#10b981';
     else if (isCooldown) color = '#f59e0b';
+    else if (isArmed && audioWindowOpen) color = '#38bdf8'; // Cyan: Audio window active!
     else if (isArmed) color = '#f97316';
 
     this.overlayCtx.strokeStyle = color;
-    this.overlayCtx.lineWidth = 2.5;
+    this.overlayCtx.lineWidth = audioWindowOpen ? 3.5 : 2.5;
     this.overlayCtx.strokeRect(rx, ry, rw, rh);
 
     this.overlayCtx.fillStyle = color;
@@ -270,7 +442,7 @@ export class GateVisionEngine {
   }
 
   captureSnapshotWithPostFrames(lapObj, startTimeMs, postCount = 6) {
-    if (!this.bufferEnabled) return;
+    if (!this.bufferEnabled || this.webCodecsActive) return;
     lapObj.frames = this.ringBuffer.map((f) => ({
       imageData: f.imageData,
       elapsedMs: Math.max(0, f.perfMs - startTimeMs),
