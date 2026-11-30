@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
-  <title>WhoopTimer FPV v2.3</title>
+  <title>WhoopTimer FPV v2.5</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
   <link rel="stylesheet" href="./css/styles.css" />
@@ -182,7 +182,7 @@
       <div class="flex items-center gap-2.5 min-w-0">
         <span id="statusDot" class="w-3 h-3 rounded-full bg-slate-500 shrink-0"></span>
         <div class="min-w-0">
-          <h1 class="font-black text-base tracking-tight leading-none">WHOOPTIMER <span class="text-orange-400 font-bold text-xs">FPV v2.3</span></h1>
+          <h1 class="font-black text-base tracking-tight leading-none">WHOOPTIMER <span class="text-orange-400 font-bold text-xs">FPV v2.5</span></h1>
           <span id="statusText" class="text-[11px] font-bold text-slate-400 block mt-0.5 truncate">Uruchamianie...</span>
         </div>
       </div>
@@ -195,149 +195,28 @@
   <main id="mainContainer" class="max-w-xl w-full mx-auto px-4 pt-3 flex-1 flex flex-col gap-3">
 
     <!-- PRZEŁĄCZNIK ROLI I POŁĄCZENIE ZDALNE -->
-    <section class="bg-slate-900 border border-slate-800 rounded-3xl p-3.5 shadow-lg flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-      <div class="grid grid-cols-2 gap-1.5 bg-slate-950 p-1 rounded-2xl border border-slate-800 lg:w-80 shrink-0">
-        <button id="roleGateBtn" class="py-2.5 rounded-xl text-xs font-black uppercase bg-orange-500 text-slate-950 transition">
+    <section class="bg-slate-900 border border-slate-800 rounded-3xl p-3 shadow-lg flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+      <div class="grid grid-cols-2 gap-1.5 bg-slate-950 p-1 rounded-2xl border border-slate-800 sm:w-72 shrink-0">
+        <button id="roleGateBtn" class="py-2 rounded-xl text-xs font-black uppercase bg-orange-500 text-slate-950 transition">
           Bramka (Telefon)
         </button>
-        <button id="roleConsoleBtn" class="py-2.5 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white transition">
+        <button id="roleConsoleBtn" class="py-2 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white transition">
           Konsola (Laptop)
         </button>
       </div>
 
       <div class="flex items-center gap-2 flex-wrap">
         <input id="remoteRoomInput" type="text" maxlength="8" value="WHOOP1" placeholder="Kod pokoju"
-               class="w-28 bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs font-black tracking-widest text-center text-sky-400 uppercase" />
-        <button id="connectRemoteBtn" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs uppercase tracking-wider">
+               class="w-24 bg-slate-950 border border-slate-700 rounded-xl px-2 py-1.5 text-xs font-black tracking-widest text-center text-sky-400 uppercase" />
+        <button id="connectRemoteBtn" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs uppercase tracking-wider">
           Połącz
         </button>
         <span id="remoteStatusLabel" class="text-slate-400 font-semibold text-xs truncate">Tryb lokalny</span>
+        <span id="consoleHeartbeat" class="hidden px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 font-black text-[10px] uppercase">
+          CZEKAM...
+        </span>
+        <strong id="consoleGateFps" class="hidden text-xs font-mono font-black text-emerald-400">-- FPS</strong>
       </div>
-    </section>
-
-    <!-- TRYB KONSOLI (LAPTOP): SZEROKI UKŁAD DWUKOLUMNOWY -->
-    <section id="consoleModeSection" class="hidden grid-cols-1 lg:grid-cols-12 gap-4">
-
-      <!-- LEWA KOLUMNA (7/12): PODGLĄD OBRAZU BRAMKI + SZYBKIE SUWAKI PROGÓW I ROI -->
-      <div class="lg:col-span-7 bg-slate-900 border border-indigo-500/40 rounded-3xl p-4 shadow-lg flex flex-col gap-3.5">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="flex items-center gap-2">
-            <span id="consoleHeartbeat" class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 font-black text-[10px] uppercase">
-              CZEKAM NA BRAMKĘ...
-            </span>
-            <strong id="consoleGateFps" class="text-xs font-mono font-black text-emerald-400">-- FPS</strong>
-          </div>
-          <label class="flex items-center gap-1.5 text-[11px] font-bold text-slate-300 cursor-pointer">
-            <input id="consoleAutoSnapToggle" type="checkbox" checked class="w-4 h-4 accent-indigo-500" />
-            Auto-obraz (2s)
-          </label>
-        </div>
-
-        <div class="relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 aspect-[16/9] flex items-center justify-center">
-          <img id="consoleSnapshotImg" alt="Podgląd bramki" class="hidden w-full h-full object-contain" />
-          <div id="consoleSnapshotPlaceholder" class="text-center px-4 text-xs text-slate-500">
-            Połącz z pokojem bramki — tutaj pojawi się obraz z kamery telefonu wraz z ramką detekcji ROI.
-          </div>
-          <div id="consoleSnapshotMeta" class="absolute bottom-1.5 left-2 bg-black/75 px-2 py-0.5 rounded text-[10px] font-mono text-slate-300">
-            Brak obrazu
-          </div>
-        </div>
-
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          <button id="consoleCalibrateBtn" class="py-2.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-xs font-black text-sky-300 uppercase tracking-wider">
-            Kalibruj tło (5 s)
-          </button>
-          <button id="consoleRefreshSnapBtn" class="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-extrabold text-slate-200 uppercase tracking-wider">
-            Odśwież obraz
-          </button>
-          <button id="consoleOpenFullCfgBtn" onclick="document.getElementById('openSettingsBtn').click()" class="col-span-2 sm:col-span-1 py-2.5 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/35 border border-indigo-500/40 text-xs font-extrabold text-indigo-200 uppercase tracking-wider">
-            Pełne ustawienia
-          </button>
-        </div>
-      </div>
-
-      <!-- PRAWA KOLUMNA (5/12): ZDALNE USTAWIENIA TELEFONU (TRYB SENSORÓW, PROGI, FPS, ROI) -->
-      <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-3xl p-4 shadow-lg flex flex-col justify-between gap-3 text-xs">
-        <div class="flex flex-col gap-3">
-          <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-            <span class="font-black text-xs text-white uppercase tracking-wider">Zdalne Ustawienia Bramki</span>
-            <span class="text-[10px] font-mono text-sky-400 uppercase">Sync MQTT</span>
-          </div>
-
-          <!-- Tryb sensora bramki -->
-          <div>
-            <span class="text-[10px] font-bold uppercase text-slate-400 block mb-1">Tryb detekcji na telefonie</span>
-            <div class="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
-              <button data-sensor="fusion" class="sensor-btn py-2 rounded-xl text-[11px] font-black uppercase bg-sky-500 text-slate-950 transition">
-                Fuzja (A+V)
-              </button>
-              <button data-sensor="vision" class="sensor-btn py-2 rounded-xl text-[11px] font-bold uppercase text-slate-400 hover:text-white transition">
-                Kamera
-              </button>
-              <button data-sensor="audio" class="sensor-btn py-2 rounded-xl text-[11px] font-bold uppercase text-slate-400 hover:text-white transition">
-                Mikrofon
-              </button>
-            </div>
-          </div>
-
-          <!-- Docelowy FPS bramki -->
-          <div>
-            <span class="text-[10px] font-bold uppercase text-slate-400 block mb-1">Docelowy klatkaż kamery</span>
-            <div class="grid grid-cols-4 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
-              <button data-fps="30" class="fps-btn py-2 rounded-xl text-xs font-black bg-orange-500 text-slate-950">30</button>
-              <button data-fps="60" class="fps-btn py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white">60</button>
-              <button data-fps="120" class="fps-btn py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white">120</button>
-              <button data-fps="240" class="fps-btn py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white">240</button>
-            </div>
-          </div>
-
-          <!-- Progi -->
-          <div class="bg-slate-950 rounded-2xl p-3 border border-slate-800 flex flex-col gap-2.5">
-            <div>
-              <div class="flex justify-between mb-1">
-                <span class="text-slate-300">Próg ruchu (Wideo):</span>
-                <strong id="consoleThreshAreaVal" class="text-orange-400">2.0%</strong>
-              </div>
-              <input id="consoleThreshAreaSlider" type="range" min="0.5" max="25.0" step="0.5" value="2.0" class="w-full" />
-            </div>
-            <div>
-              <div class="flex justify-between mb-1">
-                <span class="text-slate-300">Próg dźwięku (1.8–6 kHz):</span>
-                <strong id="consoleAudioThreshVal" class="text-sky-400">35</strong>
-              </div>
-              <input id="consoleAudioThreshSlider" type="range" min="10" max="90" step="2" value="35" class="w-full" />
-            </div>
-            <div>
-              <div class="flex justify-between mb-1">
-                <span class="text-slate-300">Blokada bramki (min. czas):</span>
-                <strong id="consoleMinLapVal" class="text-amber-400">3.0 s</strong>
-              </div>
-              <input id="consoleMinLapSlider" type="range" min="0.5" max="20.0" step="0.5" value="3.0" class="w-full" />
-            </div>
-          </div>
-
-          <!-- ROI -->
-          <div class="bg-slate-950 rounded-2xl p-3 border border-slate-800 grid grid-cols-2 gap-2.5">
-            <div>
-              <div class="flex justify-between mb-0.5"><span>ROI X:</span><strong id="consoleRoiXVal" class="text-sky-400">15%</strong></div>
-              <input id="consoleRoiXSlider" type="range" min="0" max="80" value="15" class="w-full" />
-            </div>
-            <div>
-              <div class="flex justify-between mb-0.5"><span>ROI Y:</span><strong id="consoleRoiYVal" class="text-sky-400">15%</strong></div>
-              <input id="consoleRoiYSlider" type="range" min="0" max="80" value="15" class="w-full" />
-            </div>
-            <div>
-              <div class="flex justify-between mb-0.5"><span>Szerokość:</span><strong id="consoleRoiWVal" class="text-sky-400">70%</strong></div>
-              <input id="consoleRoiWSlider" type="range" min="10" max="100" value="70" class="w-full" />
-            </div>
-            <div>
-              <div class="flex justify-between mb-0.5"><span>Wysokość:</span><strong id="consoleRoiHVal" class="text-sky-400">70%</strong></div>
-              <input id="consoleRoiHSlider" type="range" min="10" max="100" value="70" class="w-full" />
-            </div>
-          </div>
-        </div>
-      </div>
-
     </section>
 
     <!-- SEKCJA SENSORÓW BRAMKI (TELEFON) -->
@@ -401,8 +280,8 @@
       </button>
     </section>
 
-    <!-- WYKRES TELEMETRII NA ŻYWO -->
-    <section class="bg-slate-900 border border-slate-800 rounded-3xl p-3.5 shadow-lg flex flex-col gap-2">
+    <!-- GÓRNA BELKA WYKRESU TELEMETRII (ZGODNIE ZE SZKICEM) -->
+    <section id="telemetryChartSection" class="bg-slate-900 border border-slate-800 rounded-3xl p-3 shadow-lg flex flex-col gap-1.5">
       <div class="flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono">
         <span class="font-sans font-black text-xs text-slate-200 uppercase tracking-wider">Telemetria na żywo</span>
         <div class="flex items-center gap-1.5">
@@ -412,7 +291,7 @@
         </div>
       </div>
       <div class="bg-slate-950 rounded-2xl border border-slate-800 p-1.5">
-        <canvas id="telemetryChart" width="900" height="110" class="w-full h-24 lg:h-28 block"></canvas>
+        <canvas id="telemetryChart" width="1100" height="92" class="w-full h-20 lg:h-24 block"></canvas>
       </div>
       <div class="flex items-center justify-between text-[10px] text-slate-400 px-1">
         <span><span class="inline-block w-2 h-2 rounded-full bg-orange-500 mr-1"></span>Ruch w bramce (przerywana = próg)</span>
@@ -421,76 +300,201 @@
       </div>
     </section>
 
-    <!-- DOLNA STREFA NA LAPTOPIE: STEROWANIE (LEWO) + TABELA OKRĄŻEŃ (PRAWO) -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+    <!-- GŁÓWNY UKŁAD POD WYKRESEM: LEWO = CZASY (WYSOKA KOLUMNA), PRAWO = GÓRA START / DÓŁ USTAW -->
+    <div id="workspaceGrid" class="flex flex-col lg:grid lg:grid-cols-12 gap-3.5 items-stretch">
 
-      <!-- PANEL STEROWANIA WYŚCIGIEM -->
-      <section class="lg:col-span-6 bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-xl flex flex-col gap-4">
-        <div class="grid grid-cols-2 gap-2">
-          <div class="grid grid-cols-2 gap-1 bg-slate-950 p-1 rounded-2xl border border-slate-800">
-            <button data-mode="flyby" class="mode-btn py-2 rounded-xl text-xs font-black uppercase bg-orange-500 text-slate-950">Fly-By</button>
-            <button data-mode="countdown" class="mode-btn py-2 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white">3-2-1</button>
-          </div>
-          <div class="grid grid-cols-4 gap-1 bg-slate-950 p-1 rounded-2xl border border-slate-800">
-            <button data-laps="0" class="laps-btn py-2 rounded-xl text-xs font-black uppercase bg-sky-500 text-slate-950">INF</button>
-            <button data-laps="3" class="laps-btn py-2 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white">3</button>
-            <button data-laps="5" class="laps-btn py-2 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white">5</button>
-            <button data-laps="10" class="laps-btn py-2 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white">10</button>
-          </div>
-        </div>
-
-        <div class="bg-slate-950 rounded-2xl border border-slate-800 p-4 text-center">
-          <div class="text-[11px] font-extrabold uppercase tracking-widest text-orange-400">BIEŻĄCE OKRĄŻENIE</div>
-          <div id="currentLapDisplay" class="text-6xl sm:text-7xl font-black tabular-nums text-white leading-none my-2">
-            00.00 s
-          </div>
-          <div class="grid grid-cols-3 gap-2 pt-3 border-t border-slate-900 text-xs">
-            <div>
-              <span class="text-[10px] text-slate-500 uppercase font-bold block">Best Lap</span>
-              <strong id="bestLapDisplay" class="text-emerald-400 font-black tabular-nums">--.-- s</strong>
-            </div>
-            <div>
-              <span class="text-[10px] text-slate-500 uppercase font-bold block">Średnia</span>
-              <strong id="avgLapDisplay" class="text-sky-400 font-black tabular-nums">--.-- s</strong>
-            </div>
-            <div>
-              <span class="text-[10px] text-slate-500 uppercase font-bold block">Okr. / Suma</span>
-              <strong class="text-white font-black tabular-nums"><span id="lapCountBadge">0</span> • <span id="totalTimeDisplay">00.00 s</span></strong>
-            </div>
-          </div>
-        </div>
-
-        <button id="armGateBtn" class="w-full py-4 rounded-2xl bg-orange-500 hover:bg-orange-400 text-slate-950 font-black text-base uppercase tracking-wider shadow-lg transition">
-          UZBRÓJ BRAMKĘ (START)
-        </button>
-
-        <div class="grid grid-cols-2 gap-2">
-          <button id="manualPassBtn" class="py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-extrabold uppercase tracking-wider">
-            Ręczny Przelot
-          </button>
-          <button id="resetBtn" class="py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-extrabold text-rose-400 uppercase tracking-wider">
-            Zeruj Sesję
-          </button>
-        </div>
-      </section>
-
-      <!-- LISTA OKRĄŻEŃ + EKSPORT CSV -->
-      <section class="lg:col-span-6 bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-xl">
+      <!-- LEWA KOLUMNA: CZASY OKRĄŻEŃ -->
+      <section id="lapsSection" class="order-3 lg:order-1 lg:col-span-5 bg-slate-900 border border-slate-800 rounded-3xl p-4 shadow-xl flex flex-col">
         <div class="flex items-center justify-between mb-3">
-          <h2 class="text-sm font-black text-white uppercase tracking-wider">Czasy Okrążeń</h2>
+          <h2 class="text-sm font-black text-white uppercase tracking-wider">Czasy</h2>
           <button id="exportCsvBtn" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-bold text-emerald-400 uppercase">
             Eksport CSV
           </button>
         </div>
-        <div id="lapsEmptyState" class="text-center py-6 text-xs text-slate-500 border border-dashed border-slate-800 rounded-2xl">
+        <div id="lapsEmptyState" class="flex-1 flex items-center justify-center text-center py-8 text-xs text-slate-500 border border-dashed border-slate-800 rounded-2xl">
           Brak zarejestrowanych okrążeń.
         </div>
-        <div id="lapsList" class="hidden flex-col gap-2 max-h-[420px] overflow-y-auto pr-1"></div>
+        <div id="lapsList" class="hidden flex-col gap-2 lg:flex-1 lg:max-h-[470px] overflow-y-auto pr-1"></div>
       </section>
 
+      <!-- PRAWA KOLUMNA: GÓRA = START / STOPER, DÓŁ = USTAW (ZDALNE USTAWIENIA BRAMKI) -->
+      <div class="order-1 lg:order-2 lg:col-span-7 flex flex-col gap-3.5">
+
+        <!-- BLOK START (ZEGAR + UZBROJENIE + TRYBY) -->
+        <section id="startControlSection" class="bg-slate-900 border border-slate-800 rounded-3xl p-4 shadow-xl flex flex-col gap-3">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-xs font-black text-orange-400 uppercase tracking-wider">START</span>
+            <div class="flex items-center gap-1.5">
+              <div class="grid grid-cols-2 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                <button data-mode="flyby" class="mode-btn px-2.5 py-1 rounded-lg text-[11px] font-black uppercase bg-orange-500 text-slate-950">Fly-By</button>
+                <button data-mode="countdown" class="mode-btn px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase text-slate-400 hover:text-white">3-2-1</button>
+              </div>
+              <div class="grid grid-cols-4 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                <button data-laps="0" class="laps-btn px-2 py-1 rounded-lg text-[11px] font-black uppercase bg-sky-500 text-slate-950">INF</button>
+                <button data-laps="3" class="laps-btn px-2 py-1 rounded-lg text-[11px] font-bold uppercase text-slate-400 hover:text-white">3</button>
+                <button data-laps="5" class="laps-btn px-2 py-1 rounded-lg text-[11px] font-bold uppercase text-slate-400 hover:text-white">5</button>
+                <button data-laps="10" class="laps-btn px-2 py-1 rounded-lg text-[11px] font-bold uppercase text-slate-400 hover:text-white">10</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="bg-slate-950 rounded-2xl border border-slate-800 p-3.5 text-center">
+            <div class="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">BIEŻĄCE OKRĄŻENIE</div>
+            <div id="currentLapDisplay" class="text-5xl sm:text-6xl font-black tabular-nums text-white leading-none my-1.5">
+              00.00 s
+            </div>
+            <div class="grid grid-cols-3 gap-2 pt-2.5 border-t border-slate-900 text-xs">
+              <div>
+                <span class="text-[10px] text-slate-500 uppercase font-bold block">Best Lap</span>
+                <strong id="bestLapDisplay" class="text-emerald-400 font-black tabular-nums">--.-- s</strong>
+              </div>
+              <div>
+                <span class="text-[10px] text-slate-500 uppercase font-bold block">Średnia</span>
+                <strong id="avgLapDisplay" class="text-sky-400 font-black tabular-nums">--.-- s</strong>
+              </div>
+              <div>
+                <span class="text-[10px] text-slate-500 uppercase font-bold block">Okr. / Suma</span>
+                <strong class="text-white font-black tabular-nums"><span id="lapCountBadge">0</span> • <span id="totalTimeDisplay">00.00 s</span></strong>
+              </div>
+            </div>
+          </div>
+
+          <button id="armGateBtn" class="w-full py-3.5 rounded-2xl bg-orange-500 hover:bg-orange-400 text-slate-950 font-black text-sm uppercase tracking-wider shadow-lg transition">
+            UZBRÓJ BRAMKĘ (START)
+          </button>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button id="manualPassBtn" class="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-extrabold uppercase tracking-wider">
+              Ręczny Przelot
+            </button>
+            <button id="resetBtn" class="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-extrabold text-rose-400 uppercase tracking-wider">
+              Zeruj Sesję
+            </button>
+          </div>
+        </section>
+
+        <!-- BLOK USTAW (ZDALNE USTAWIENIA BRAMKI + KALIBRACJA TŁA) -->
+        <section id="consoleUstawSection" class="hidden bg-slate-900 border border-slate-800 rounded-3xl p-4 shadow-xl flex flex-col gap-3 text-xs">
+          <div class="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-2">
+            <span class="text-xs font-black text-sky-400 uppercase tracking-wider">USTAW</span>
+            <div class="flex items-center gap-2">
+              <button id="consoleCalibrateBtn" class="px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-[11px] font-black text-sky-300 uppercase tracking-wider">
+                Kalibruj tło (5 s)
+              </button>
+              <button id="consoleOpenFullCfgBtn" onclick="document.getElementById('openSettingsBtn').click()" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-bold text-slate-200 uppercase">
+                Więcej
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <span class="text-[10px] font-bold uppercase text-slate-400 block mb-1">Sensor bramki</span>
+              <div class="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                <button data-sensor="fusion" class="sensor-btn py-1.5 rounded-lg text-[10px] font-black uppercase bg-sky-500 text-slate-950 transition">Fuzja</button>
+                <button data-sensor="vision" class="sensor-btn py-1.5 rounded-lg text-[10px] font-bold uppercase text-slate-400 hover:text-white transition">Kamera</button>
+                <button data-sensor="audio" class="sensor-btn py-1.5 rounded-lg text-[10px] font-bold uppercase text-slate-400 hover:text-white transition">Audio</button>
+              </div>
+            </div>
+            <div>
+              <span class="text-[10px] font-bold uppercase text-slate-400 block mb-1">Docelowy FPS</span>
+              <div class="grid grid-cols-4 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                <button data-fps="30" class="fps-btn py-1.5 rounded-lg text-[11px] font-black bg-orange-500 text-slate-950">30</button>
+                <button data-fps="60" class="fps-btn py-1.5 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white">60</button>
+                <button data-fps="120" class="fps-btn py-1.5 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white">120</button>
+                <button data-fps="240" class="fps-btn py-1.5 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white">240</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-slate-950 rounded-2xl p-3 border border-slate-800">
+            <div>
+              <div class="flex justify-between mb-1"><span>Próg ruchu:</span><strong id="consoleThreshAreaVal" class="text-orange-400">2.0%</strong></div>
+              <input id="consoleThreshAreaSlider" type="range" min="0.5" max="25.0" step="0.5" value="2.0" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between mb-1"><span>Próg audio:</span><strong id="consoleAudioThreshVal" class="text-sky-400">35</strong></div>
+              <input id="consoleAudioThreshSlider" type="range" min="10" max="90" step="2" value="35" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between mb-1"><span>Blokada:</span><strong id="consoleMinLapVal" class="text-amber-400">3.0 s</strong></div>
+              <input id="consoleMinLapSlider" type="range" min="0.5" max="20.0" step="0.5" value="3.0" class="w-full" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-950 rounded-2xl p-2.5 border border-slate-800">
+            <div>
+              <div class="flex justify-between text-[10px] mb-0.5"><span>ROI X:</span><strong id="consoleRoiXVal" class="text-sky-400">15%</strong></div>
+              <input id="consoleRoiXSlider" type="range" min="0" max="80" value="15" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[10px] mb-0.5"><span>ROI Y:</span><strong id="consoleRoiYVal" class="text-sky-400">15%</strong></div>
+              <input id="consoleRoiYSlider" type="range" min="0" max="80" value="15" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[10px] mb-0.5"><span>Szer.:</span><strong id="consoleRoiWVal" class="text-sky-400">70%</strong></div>
+              <input id="consoleRoiWSlider" type="range" min="10" max="100" value="70" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[10px] mb-0.5"><span>Wys.:</span><strong id="consoleRoiHVal" class="text-sky-400">70%</strong></div>
+              <input id="consoleRoiHSlider" type="range" min="10" max="100" value="70" class="w-full" />
+            </div>
+          </div>
+        </section>
+
+      </div>
     </div>
 
+    <!-- OPCJONALNY PODGLĄD KLATKI NA DOLE (DOMYŚLNIE ZWINIĘTY, TYLKO DLA KONSOLI) -->
+    <section id="consoleOptionalPreviewSection" class="hidden order-4 bg-slate-900/90 border border-slate-800 rounded-3xl p-3 shadow-lg flex flex-col gap-2">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <button id="togglePreviewBodyBtn" class="text-xs font-bold text-slate-300 hover:text-white uppercase tracking-wider flex items-center gap-2">
+          <span>Podgląd klatki (opcjonalny)</span>
+          <span id="consoleSnapshotMeta" class="text-[10px] font-mono text-slate-400 font-normal">Kliknij, aby rozwinąć</span>
+        </button>
+        <div class="flex items-center gap-2.5 text-[11px]">
+          <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+            <input id="consoleAutoSnapToggle" type="checkbox" class="w-3.5 h-3.5 accent-indigo-500" />
+            Auto-obraz
+          </label>
+          <button id="consoleRefreshSnapBtn" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-extrabold text-slate-200 uppercase">
+            Pobierz klatkę
+          </button>
+        </div>
+      </div>
+
+      <div id="previewBodyCollapse" class="hidden pt-1">
+        <div class="relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 aspect-[16/9] max-w-md mx-auto flex items-center justify-center">
+          <img id="consoleSnapshotImg" alt="Podgląd bramki" class="hidden w-full h-full object-contain" />
+          <div id="consoleSnapshotPlaceholder" class="text-center px-4 text-xs text-slate-500">
+            Kliknij „Pobierz klatkę” lub zaznacz „Auto-obraz”.
+          </div>
+        </div>
+      </div>
+    </section>
+
   </main>
+
+  <script>
+    (function () {
+      var toggleBtn = document.getElementById('togglePreviewBodyBtn');
+      var bodyEl = document.getElementById('previewBodyCollapse');
+      var imgEl = document.getElementById('consoleSnapshotImg');
+      if (toggleBtn && bodyEl) {
+        toggleBtn.addEventListener('click', function () {
+          bodyEl.classList.toggle('hidden');
+        });
+      }
+      if (imgEl) {
+        var obs = new MutationObserver(function () {
+          if (!imgEl.classList.contains('hidden')) {
+            bodyEl.classList.remove('hidden');
+          }
+        });
+        obs.observe(imgEl, { attributes: true, attributeFilter: ['class'] });
+      }
+    })();
+  </script>
 
   <!-- MIRROR SLIDER BINDINGS FOR CONSOLE QUICK CONTROLS -->
   <script>

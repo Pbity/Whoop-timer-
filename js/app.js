@@ -33,7 +33,7 @@ const state = {
   // Telemetry & Remote Preview
   lastTelemetryRxMs: 0,
   pendingTriggerFlag: false,
-  autoSnapEnabled: true,
+  autoSnapEnabled: false,
   lastGateArmed: false,
   lastGateCooldown: false,
   lastAudioWin: false,
@@ -539,7 +539,12 @@ engine.startLoop(({ nowPerf, motionPercent, measuredFps, source }) => {
 
 function handleGatePass(triggerPerfMs, triggerSrc = 'CAM') {
   state.pendingTriggerFlag = true;
-  sendGateSnapshot('pass');
+  const passFrameImg = (state.autoSnapEnabled && state.sensorMode !== 'audio')
+    ? engine.capturePreviewJpeg(true, true, false, state.lastAudioWin)
+    : null;
+  if (state.autoSnapEnabled && state.sensorMode !== 'audio') {
+    sendGateSnapshot('pass');
+  }
 
   if (state.status === 'armed_wait_start') {
     state.status = 'running';
@@ -600,7 +605,8 @@ function handleGatePass(triggerPerfMs, triggerSrc = 'CAM') {
     broadcastStateToConsole(isRaceDone ? 'RACE_FINISHED' : 'LAP_RECORDED', {
       lastLapMs: lapMs,
       lastLapNum: lapNum,
-      lastIsBest: isBest
+      lastIsBest: isBest,
+      passFrameImg: passFrameImg || null
     });
   }
 }
@@ -635,27 +641,31 @@ function renderLapsList() {
 
   state.laps.forEach((lap, idx) => {
     const hasFrames = lap.frames && lap.frames.length > 0;
+    const hasRemoteImg = Boolean(lap.remoteFrameImg);
     const row = document.createElement('div');
     row.className = 'bg-slate-950 border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-3';
     row.innerHTML = `
-      <div>
-        <div class="flex items-center gap-2 flex-wrap">
-          <span class="text-[11px] font-black px-2 py-0.5 rounded bg-orange-500/20 text-orange-300 uppercase">
-            OKR. ${lap.lapNum}
-          </span>
-          ${lap.isBest ? '<span class="text-[10px] font-black px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 uppercase">BEST</span>' : ''}
-          ${lap.triggerSrc ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 uppercase">${lap.triggerSrc}</span>` : ''}
-          <span class="text-[11px] text-slate-400 tabular-nums">Suma: ${formatMs(lap.totalMs)}</span>
-        </div>
-        <div class="text-2xl font-black text-white tabular-nums mt-0.5">
-          ${formatMs(lap.lapMs)}
+      <div class="flex items-center gap-3 min-w-0">
+        ${hasRemoteImg ? `<img src="${lap.remoteFrameImg}" alt="Klatka okr. ${lap.lapNum}" class="w-16 h-10 object-cover rounded-lg border border-slate-700 shrink-0" />` : ''}
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-[11px] font-black px-2 py-0.5 rounded bg-orange-500/20 text-orange-300 uppercase">
+              OKR. ${lap.lapNum}
+            </span>
+            ${lap.isBest ? '<span class="text-[10px] font-black px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 uppercase">BEST</span>' : ''}
+            ${lap.triggerSrc ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 uppercase">${lap.triggerSrc}</span>` : ''}
+            <span class="text-[11px] text-slate-400 tabular-nums">Suma: ${formatMs(lap.totalMs)}</span>
+          </div>
+          <div class="text-2xl font-black text-white tabular-nums mt-0.5">
+            ${formatMs(lap.lapMs)}
+          </div>
         </div>
       </div>
       ${hasFrames ? `
-        <button data-lap-idx="${idx}" class="view-frame-btn px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-extrabold uppercase">
+        <button data-lap-idx="${idx}" class="view-frame-btn px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-extrabold uppercase shrink-0">
           Klatki
         </button>
-      ` : '<span class="text-[10px] text-slate-500 uppercase font-bold">—</span>'}
+      ` : (hasRemoteImg ? `<button data-remote-img-idx="${idx}" class="view-remote-img-btn px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-extrabold uppercase shrink-0">Klatka</button>` : '<span class="text-[10px] text-slate-500 uppercase font-bold shrink-0">—</span>')}
     `;
     container.appendChild(row);
   });
@@ -664,6 +674,21 @@ function renderLapsList() {
     btn.addEventListener('click', () => {
       const idx = Number(btn.getAttribute('data-lap-idx'));
       openFrameModal(state.laps[idx]);
+    });
+  });
+
+  container.querySelectorAll('.view-remote-img-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-remote-img-idx'));
+      const lap = state.laps[idx];
+      if (!lap || !lap.remoteFrameImg) return;
+      const imgEl = document.getElementById('consoleSnapshotImg');
+      const phEl = document.getElementById('consoleSnapshotPlaceholder');
+      imgEl.src = lap.remoteFrameImg;
+      imgEl.classList.remove('hidden');
+      phEl.classList.add('hidden');
+      document.getElementById('consoleSnapshotMeta').textContent =
+        `Klatka przelotu — Okrążenie ${lap.lapNum} (${formatMs(lap.lapMs)})`;
     });
   });
 }
@@ -899,25 +924,34 @@ function applyRoleUI(role) {
 
   const mainContainer = document.getElementById('mainContainer');
   const gateSection = document.getElementById('gateSensorSection');
-  const consoleSection = document.getElementById('consoleModeSection');
+  const ustawSection = document.getElementById('consoleUstawSection');
+  const previewSection = document.getElementById('consoleOptionalPreviewSection');
+  const hbEl = document.getElementById('consoleHeartbeat');
+  const fpsEl = document.getElementById('consoleGateFps');
   const gateBtn = document.getElementById('roleGateBtn');
   const consoleBtn = document.getElementById('roleConsoleBtn');
 
   if (role === 'console') {
     engine.stopCamera();
     mic.stop();
-    mainContainer.className = 'max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4 flex-1 flex flex-col gap-4';
+    mainContainer.className = 'max-w-6xl w-full mx-auto px-4 sm:px-6 pt-3 flex-1 flex flex-col gap-3.5';
     gateSection.classList.add('hidden');
-    consoleSection.classList.remove('hidden');
-    consoleBtn.className = 'py-2.5 rounded-xl text-xs font-black uppercase bg-indigo-500 text-white transition';
-    gateBtn.className = 'py-2.5 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white transition';
+    ustawSection.classList.remove('hidden');
+    previewSection.classList.remove('hidden');
+    hbEl.classList.remove('hidden');
+    fpsEl.classList.remove('hidden');
+    consoleBtn.className = 'py-2 rounded-xl text-xs font-black uppercase bg-indigo-500 text-white transition';
+    gateBtn.className = 'py-2 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white transition';
     updateStatusHeader('Tryb Konsoli (Laptop) — połącz z pokojem bramki', 'text-indigo-300', 'bg-indigo-400');
   } else {
     mainContainer.className = 'max-w-xl w-full mx-auto px-4 pt-3 flex-1 flex flex-col gap-3';
     gateSection.classList.remove('hidden');
-    consoleSection.classList.add('hidden');
-    gateBtn.className = 'py-2.5 rounded-xl text-xs font-black uppercase bg-orange-500 text-slate-950 transition';
-    consoleBtn.className = 'py-2.5 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white transition';
+    ustawSection.classList.add('hidden');
+    previewSection.classList.add('hidden');
+    hbEl.classList.add('hidden');
+    fpsEl.classList.add('hidden');
+    gateBtn.className = 'py-2 rounded-xl text-xs font-black uppercase bg-orange-500 text-slate-950 transition';
+    consoleBtn.className = 'py-2 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white transition';
     applySensorsForCurrentMode();
   }
 }
@@ -1060,8 +1094,16 @@ function handleRemoteMessage(msg) {
         msg.sensorMode === 'audio' ? '100 Hz AUDIO' : `${msg.fps} FPS`;
     }
 
+    const prevByNum = new Map((state.laps || []).map((l) => [l.lapNum, l]));
     state.status = msg.status || 'idle';
-    state.laps = msg.laps || [];
+    state.laps = (msg.laps || []).map((incoming) => {
+      const existing = prevByNum.get(incoming.lapNum);
+      const merged = { ...existing, ...incoming };
+      if (msg.passFrameImg && incoming.lapNum === msg.lastLapNum) {
+        merged.remoteFrameImg = msg.passFrameImg;
+      }
+      return merged;
+    });
     state.bestLapMs = msg.bestLapMs || Infinity;
 
     const now = performance.now();
@@ -1340,6 +1382,9 @@ document.getElementById('bufferToggle').addEventListener('change', (e) => {
   if (state.role === 'console') sendConfigPatchToGate({ bufferEnabled: v });
   else broadcastConfigToConsole();
 });
+
+const autoSnapEl = document.getElementById('consoleAutoSnapToggle');
+if (autoSnapEl) autoSnapEl.checked = state.autoSnapEnabled;
 
 const params = new URLSearchParams(window.location.search);
 if (params.get('console') === '1') {
