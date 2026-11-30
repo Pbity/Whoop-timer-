@@ -112,6 +112,11 @@ function getCurrentGateConfig() {
     useWebCodecs: engine.useWebCodecs,
     triggerAreaPercent: engine.triggerAreaPercent,
     audioThresh: mic.threshold,
+    minFreqHz: mic.minFreqHz,
+    maxFreqHz: mic.maxFreqHz,
+    windowDurationMs: mic.windowDurationMs,
+    transientRejectEnabled: mic.transientRejectEnabled,
+    motorProfile: mic.motorProfile,
     pixelDiffThreshold: engine.pixelDiffThreshold,
     minLapSec: state.minLapSec,
     roi: { ...engine.roi },
@@ -221,6 +226,40 @@ function syncSettingsControlsFromConfig(cfg) {
     document.getElementById('bufferToggle').checked = cfg.bufferEnabled;
   }
 
+  if (typeof cfg.minFreqHz === 'number' && typeof cfg.maxFreqHz === 'number') {
+    mic.setFrequencyBand(cfg.minFreqHz, cfg.maxFreqHz);
+    const fMinEl = document.getElementById('audioMinFreqSlider');
+    const fMaxEl = document.getElementById('audioMaxFreqSlider');
+    const fLbl = document.getElementById('audioBandLabel');
+    if (fMinEl) fMinEl.value = cfg.minFreqHz;
+    if (fMaxEl) fMaxEl.value = cfg.maxFreqHz;
+    if (fLbl) fLbl.textContent = `${(cfg.minFreqHz / 1000).toFixed(1)}–${(cfg.maxFreqHz / 1000).toFixed(1)} kHz`;
+    const bandTag = document.getElementById('audioBandTag');
+    if (bandTag) bandTag.textContent = `CISZA (${(cfg.minFreqHz / 1000).toFixed(1)}-${(cfg.maxFreqHz / 1000).toFixed(1)} kHz)`;
+  }
+
+  if (typeof cfg.windowDurationMs === 'number') {
+    mic.windowDurationMs = cfg.windowDurationMs;
+    const wEl = document.getElementById('audioWindowSlider');
+    const wVal = document.getElementById('audioWindowVal');
+    if (wEl) wEl.value = cfg.windowDurationMs;
+    if (wVal) wVal.textContent = `${cfg.windowDurationMs} ms`;
+  }
+
+  if (typeof cfg.transientRejectEnabled === 'boolean') {
+    mic.transientRejectEnabled = cfg.transientRejectEnabled;
+    const tEl = document.getElementById('transientRejectToggle');
+    if (tEl) tEl.checked = cfg.transientRejectEnabled;
+  }
+
+  if (cfg.motorProfile) {
+    mic.motorProfile = cfg.motorProfile;
+    const pBadge = document.getElementById('motorProfileInfo');
+    if (pBadge) {
+      pBadge.textContent = `Profil drona: szczyt ${cfg.motorProfile.peakHz} Hz (${(cfg.motorProfile.minHz / 1000).toFixed(1)}–${(cfg.motorProfile.maxHz / 1000).toFixed(1)} kHz)`;
+    }
+  }
+
   state.suppressConfigBroadcast = false;
 }
 
@@ -269,6 +308,17 @@ async function applyConfigPatchLocal(patch) {
   if (typeof patch.bufferEnabled === 'boolean') {
     engine.bufferEnabled = patch.bufferEnabled;
     if (!engine.bufferEnabled) engine.ringBuffer = [];
+  }
+  if (typeof patch.minFreqHz === 'number' || typeof patch.maxFreqHz === 'number') {
+    const nextMin = typeof patch.minFreqHz === 'number' ? patch.minFreqHz : mic.minFreqHz;
+    const nextMax = typeof patch.maxFreqHz === 'number' ? patch.maxFreqHz : mic.maxFreqHz;
+    mic.setFrequencyBand(nextMin, nextMax);
+  }
+  if (typeof patch.windowDurationMs === 'number') {
+    mic.windowDurationMs = patch.windowDurationMs;
+  }
+  if (typeof patch.transientRejectEnabled === 'boolean') {
+    mic.transientRejectEnabled = patch.transientRejectEnabled;
   }
 
   syncSettingsControlsFromConfig(getCurrentGateConfig());
@@ -854,6 +904,107 @@ function armOrStopGateLocal() {
 // Button handlers
 calibrateBgBtn.addEventListener('click', () => triggerCalibrationLocal());
 
+async function runMotorProfileCalibrationLocal() {
+  const btn = document.getElementById('calibrateMotorBtn');
+  const infoEl = document.getElementById('motorProfileInfo');
+  if (btn) btn.disabled = true;
+  updateStatusHeader('Kalibracja dźwięku silników (1.5 s) — daj max gaz obok!', 'text-sky-400', 'bg-sky-400 animate-ping');
+  playTone(700, 120, 'triangle', 0.25);
+  broadcastStateToConsole('MOTOR_CAL_PROGRESS', { pct: 0 });
+
+  const res = await mic.calibrateMotorProfile(1500, (p) => {
+    if (infoEl) infoEl.textContent = `Próbkowanie dźwięku silników... ${Math.round(p * 100)}%`;
+  });
+
+  if (btn) btn.disabled = false;
+  if (res.ok && res.profile) {
+    playTone(1046, 90, 'triangle', 0.3);
+    setTimeout(() => playTone(1568, 150, 'triangle', 0.3), 100);
+    speakText(`Zapisano profil silników. Szczyt ${res.profile.peakHz} herców.`, state.voiceEnabled);
+    updateStatusHeader(`Profil silników zapisany (${res.profile.peakHz} Hz)`, 'text-emerald-400', 'bg-emerald-400');
+    syncSettingsControlsFromConfig(getCurrentGateConfig());
+    broadcastConfigToConsole();
+    broadcastStateToConsole('MOTOR_CAL_DONE', { profile: res.profile });
+  } else {
+    updateStatusHeader(`Błąd kalibracji silników: ${res.error || 'brak'}`, 'text-rose-400', 'bg-rose-500');
+  }
+}
+
+const calMotorBtn = document.getElementById('calibrateMotorBtn');
+if (calMotorBtn) {
+  calMotorBtn.addEventListener('click', () => {
+    if (state.role === 'console') {
+      if (!remote.connected) {
+        updateStatusHeader('Najpierw połącz się z pokojem bramki!', 'text-rose-400', 'bg-rose-500');
+        return;
+      }
+      remote.send({ type: 'CMD_CALIBRATE_MOTOR' });
+      updateStatusHeader('Wysłano kalibrację dźwięku silników do bramki...', 'text-sky-400', 'bg-sky-400');
+    } else {
+      runMotorProfileCalibrationLocal();
+    }
+  });
+}
+
+const applyBandSliders = (isFinal) => {
+  const minEl = document.getElementById('audioMinFreqSlider');
+  const maxEl = document.getElementById('audioMaxFreqSlider');
+  if (!minEl || !maxEl) return;
+  let fMin = Number(minEl.value);
+  let fMax = Number(maxEl.value);
+  if (fMax <= fMin + 400) {
+    fMax = Math.min(12000, fMin + 400);
+    maxEl.value = fMax;
+  }
+  const fLbl = document.getElementById('audioBandLabel');
+  if (fLbl) fLbl.textContent = `${(fMin / 1000).toFixed(1)}–${(fMax / 1000).toFixed(1)} kHz`;
+  const bandTag = document.getElementById('audioBandTag');
+  if (bandTag) bandTag.textContent = `CISZA (${(fMin / 1000).toFixed(1)}-${(fMax / 1000).toFixed(1)} kHz)`;
+
+  mic.setFrequencyBand(fMin, fMax);
+  if (state.suppressConfigBroadcast) return;
+  if (state.role === 'console' && isFinal) {
+    sendConfigPatchToGate({ minFreqHz: fMin, maxFreqHz: fMax });
+  } else if (state.role === 'gate' && isFinal) {
+    broadcastConfigToConsole();
+  }
+};
+
+['audioMinFreqSlider', 'audioMaxFreqSlider'].forEach((id) => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('input', () => applyBandSliders(false));
+  el.addEventListener('change', () => applyBandSliders(true));
+});
+
+const winSliderEl = document.getElementById('audioWindowSlider');
+if (winSliderEl) {
+  winSliderEl.addEventListener('input', (e) => {
+    const v = Number(e.target.value);
+    mic.windowDurationMs = v;
+    const lbl = document.getElementById('audioWindowVal');
+    if (lbl) lbl.textContent = `${v} ms`;
+  });
+  winSliderEl.addEventListener('change', (e) => {
+    const v = Number(e.target.value);
+    mic.windowDurationMs = v;
+    if (state.suppressConfigBroadcast) return;
+    if (state.role === 'console') sendConfigPatchToGate({ windowDurationMs: v });
+    else broadcastConfigToConsole();
+  });
+}
+
+const transToggleEl = document.getElementById('transientRejectToggle');
+if (transToggleEl) {
+  transToggleEl.addEventListener('change', (e) => {
+    const v = e.target.checked;
+    mic.transientRejectEnabled = v;
+    if (state.suppressConfigBroadcast) return;
+    if (state.role === 'console') sendConfigPatchToGate({ transientRejectEnabled: v });
+    else broadcastConfigToConsole();
+  });
+}
+
 document.getElementById('consoleCalibrateBtn').addEventListener('click', () => {
   if (!remote.connected) {
     updateStatusHeader('Najpierw połącz się z pokojem bramki!', 'text-rose-400', 'bg-rose-500');
@@ -1005,6 +1156,8 @@ function handleRemoteMessage(msg) {
       applyConfigPatchLocal(msg.patch);
     } else if (msg.type === 'CMD_CALIBRATE_BG') {
       triggerCalibrationLocal();
+    } else if (msg.type === 'CMD_CALIBRATE_MOTOR') {
+      runMotorProfileCalibrationLocal();
     } else if (msg.type === 'CMD_ARM_OR_STOP') {
       if (msg.mode) setModeUI(msg.mode);
       if (typeof msg.targetLaps === 'number') setLapsUI(msg.targetLaps);
@@ -1068,6 +1221,16 @@ function handleRemoteMessage(msg) {
     if (msg.type === 'BG_CALIBRATING') {
       updateStatusHeader(`Bramka kalibruje tło za ${msg.sec} s...`, 'text-amber-400', 'bg-amber-400');
       playTone(520, 60, 'sine', 0.15);
+      return;
+    }
+
+    if (msg.type === 'MOTOR_CAL_DONE' && msg.profile) {
+      playTone(1046, 90, 'triangle', 0.25);
+      const pBadge = document.getElementById('motorProfileInfo');
+      if (pBadge) {
+        pBadge.textContent = `Profil drona: szczyt ${msg.profile.peakHz} Hz (${(msg.profile.minHz / 1000).toFixed(1)}–${(msg.profile.maxHz / 1000).toFixed(1)} kHz)`;
+      }
+      updateStatusHeader(`Profil silników zapisany (${msg.profile.peakHz} Hz)`, 'text-emerald-400', 'bg-emerald-400');
       return;
     }
 

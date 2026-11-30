@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
-  <title>WhoopTimer FPV v2.5</title>
+  <title>WhoopTimer FPV v2.6</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
   <link rel="stylesheet" href="./css/styles.css" />
@@ -77,28 +77,28 @@
               <span class="text-slate-300">Próg ruchu w bramce (Wideo):</span>
               <strong id="threshAreaVal" class="text-orange-400">2.0%</strong>
             </div>
-            <input id="threshAreaSlider" type="range" min="0.5" max="25.0" step="0.5" value="2.0" class="w-full" />
+            <input id="threshAreaSlider" type="range" min="0.2" max="40.0" step="0.2" value="2.0" class="w-full" />
           </div>
           <div>
             <div class="flex justify-between mb-1">
               <span class="text-slate-300">Próg dźwięku silników (1.8–6 kHz):</span>
               <strong id="audioThreshVal" class="text-sky-400">35</strong>
             </div>
-            <input id="audioThreshSlider" type="range" min="10" max="90" step="2" value="35" class="w-full" />
+            <input id="audioThreshSlider" type="range" min="5" max="100" step="1" value="35" class="w-full" />
           </div>
           <div>
             <div class="flex justify-between mb-1">
               <span class="text-slate-300">Czułość kontrastu piksela:</span>
               <strong id="pixelDiffVal" class="text-sky-400">28</strong>
             </div>
-            <input id="pixelDiffSlider" type="range" min="12" max="70" step="2" value="28" class="w-full" />
+            <input id="pixelDiffSlider" type="range" min="5" max="110" step="1" value="28" class="w-full" />
           </div>
           <div>
             <div class="flex justify-between mb-1">
               <span class="text-slate-300">Minimalny czas okrążenia (blokada bramki):</span>
               <strong id="minLapVal" class="text-amber-400">3.0 s</strong>
             </div>
-            <input id="minLapSlider" type="range" min="0.5" max="20.0" step="0.5" value="3.0" class="w-full" />
+            <input id="minLapSlider" type="range" min="0.3" max="30.0" step="0.1" value="3.0" class="w-full" />
           </div>
         </div>
       </div>
@@ -117,11 +117,11 @@
             </div>
             <div>
               <div class="flex justify-between mb-1"><span>Szerokość:</span><strong id="roiWVal" class="text-sky-400">70%</strong></div>
-              <input id="roiWSlider" type="range" min="10" max="100" value="70" class="w-full" />
+              <input id="roiWSlider" type="range" min="3" max="100" value="70" class="w-full" />
             </div>
             <div>
               <div class="flex justify-between mb-1"><span>Wysokość:</span><strong id="roiHVal" class="text-sky-400">70%</strong></div>
-              <input id="roiHSlider" type="range" min="10" max="100" value="70" class="w-full" />
+              <input id="roiHSlider" type="range" min="3" max="100" value="70" class="w-full" />
             </div>
           </div>
         </div>
@@ -139,6 +139,27 @@
             <span class="font-bold text-slate-200">Bufor klatek przelotu</span>
             <input id="bufferToggle" type="checkbox" checked class="w-5 h-5 accent-orange-500" />
           </label>
+          <label class="flex items-center justify-between cursor-pointer">
+            <span class="font-bold text-sky-300">Filtr kliknięć i klawiatury</span>
+            <input id="transientRejectToggle" type="checkbox" checked class="w-5 h-5 accent-sky-400" />
+          </label>
+          <div class="pt-1 border-t border-slate-800 flex flex-col gap-1.5">
+            <div class="flex justify-between items-center">
+              <span class="text-slate-300">Pasmo audio od (Hz):</span>
+              <input id="audioMinFreqSlider" type="range" min="800" max="5500" step="100" value="1800" class="w-32" />
+            </div>
+            <div class="flex justify-between items-center">
+              <span class="text-slate-300">Pasmo audio do (Hz):</span>
+              <input id="audioMaxFreqSlider" type="range" min="2500" max="12000" step="250" value="6500" class="w-32" />
+            </div>
+            <div>
+              <div class="flex justify-between mb-0.5">
+                <span class="text-slate-300">Okno fuzji audio:</span>
+                <strong id="audioWindowVal" class="text-sky-400">450 ms</strong>
+              </div>
+              <input id="audioWindowSlider" type="range" min="150" max="1200" step="50" value="450" class="w-full" />
+            </div>
+          </div>
           <div class="pt-2 border-t border-slate-800 flex items-center justify-between">
             <span class="font-bold text-slate-400">Pamięć PWA:</span>
             <button id="hardReloadBtn" class="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 font-bold uppercase">
@@ -182,7 +203,7 @@
       <div class="flex items-center gap-2.5 min-w-0">
         <span id="statusDot" class="w-3 h-3 rounded-full bg-slate-500 shrink-0"></span>
         <div class="min-w-0">
-          <h1 class="font-black text-base tracking-tight leading-none">WHOOPTIMER <span class="text-orange-400 font-bold text-xs">FPV v2.5</span></h1>
+          <h1 class="font-black text-base tracking-tight leading-none">WHOOPTIMER <span class="text-orange-400 font-bold text-xs">FPV v2.6</span></h1>
           <span id="statusText" class="text-[11px] font-bold text-slate-400 block mt-0.5 truncate">Uruchamianie...</span>
         </div>
       </div>
@@ -261,17 +282,25 @@
         </div>
       </div>
 
-      <div id="audioMeterPanel" class="bg-slate-950 rounded-2xl p-3 border border-slate-800 flex flex-col gap-1.5">
-        <div class="flex items-center justify-between text-[11px]">
+      <div id="audioMeterPanel" class="bg-slate-950 rounded-2xl p-3 border border-slate-800 flex flex-col gap-2">
+        <div class="flex items-center justify-between text-[11px] gap-2">
           <span class="font-bold text-slate-300 tabular-nums">
-            Dźwięk Whoopa (1.8–6 kHz): <strong id="audioLevelVal" class="text-sky-400">0 / 35</strong>
+            Dźwięk Whoopa (<span id="audioBandLabel">1.8–6.5 kHz</span>): <strong id="audioLevelVal" class="text-sky-400">0 / 35</strong>
           </span>
           <span id="audioWindowBadge" class="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-400 font-bold text-[10px] uppercase">
-            CISZA (1.8-6 kHz)
+            <span id="audioBandTag">CISZA (1.8-6.5 kHz)</span>
           </span>
         </div>
         <div class="w-full h-2 bg-slate-900 rounded-full overflow-hidden">
           <div id="audioLevelBar" class="h-full bg-sky-400 transition-all duration-75" style="width: 0%"></div>
+        </div>
+        <div class="flex items-center justify-between gap-2 pt-0.5">
+          <span id="motorProfileInfo" class="text-[10px] font-mono text-slate-400 truncate">
+            Profil drona: domyślny (połóż obok i daj max gaz)
+          </span>
+          <button id="calibrateMotorBtn" class="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-[10px] font-black text-sky-300 uppercase shrink-0">
+            Kalibruj silniki (Max gaz)
+          </button>
         </div>
       </div>
 
@@ -410,15 +439,15 @@
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-slate-950 rounded-2xl p-3 border border-slate-800">
             <div>
               <div class="flex justify-between mb-1"><span>Próg ruchu:</span><strong id="consoleThreshAreaVal" class="text-orange-400">2.0%</strong></div>
-              <input id="consoleThreshAreaSlider" type="range" min="0.5" max="25.0" step="0.5" value="2.0" class="w-full" />
+              <input id="consoleThreshAreaSlider" type="range" min="0.2" max="40.0" step="0.2" value="2.0" class="w-full" />
             </div>
             <div>
               <div class="flex justify-between mb-1"><span>Próg audio:</span><strong id="consoleAudioThreshVal" class="text-sky-400">35</strong></div>
-              <input id="consoleAudioThreshSlider" type="range" min="10" max="90" step="2" value="35" class="w-full" />
+              <input id="consoleAudioThreshSlider" type="range" min="5" max="100" step="1" value="35" class="w-full" />
             </div>
             <div>
               <div class="flex justify-between mb-1"><span>Blokada:</span><strong id="consoleMinLapVal" class="text-amber-400">3.0 s</strong></div>
-              <input id="consoleMinLapSlider" type="range" min="0.5" max="20.0" step="0.5" value="3.0" class="w-full" />
+              <input id="consoleMinLapSlider" type="range" min="0.3" max="30.0" step="0.1" value="3.0" class="w-full" />
             </div>
           </div>
 
