@@ -1,4 +1,4 @@
-const CACHE_NAME = 'whooptimer-fpv-v1';
+const CACHE_NAME = 'whooptimer-fpv-v1.2';
 const ASSETS = [
   './',
   './index.html',

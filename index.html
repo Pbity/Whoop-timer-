@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
-  <title>WhoopTimer FPV v1.0</title>
+  <title>WhoopTimer FPV v1.2</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="./css/styles.css" />
 </head>
@@ -46,8 +46,8 @@
             <span class="text-[10px] font-bold uppercase text-slate-400 block mb-1">Rozdzielczość kamery</span>
             <select id="resSelect" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-xs font-bold text-white">
               <option value="320x240">320 x 240 (Najwyższy FPS)</option>
-              <option value="640x480" selected>640 x 480 (Zalecane)</option>
-              <option value="1280x720">1280 x 720 (HD 720p)</option>
+              <option value="640x480">640 x 480</option>
+              <option value="1280x720" selected>1280 x 720 (HD 720p - 60 FPS)</option>
             </select>
           </div>
           <div class="flex items-end">
@@ -165,7 +165,7 @@
       <div class="flex items-center gap-2.5">
         <span id="statusDot" class="w-3 h-3 rounded-full bg-slate-500"></span>
         <div>
-          <h1 class="font-black text-base tracking-tight leading-none">WHOOPTIMER <span class="text-orange-400 font-bold text-xs">FPV v1.0</span></h1>
+          <h1 class="font-black text-base tracking-tight leading-none">WHOOPTIMER <span class="text-orange-400 font-bold text-xs">FPV v1.2</span></h1>
           <span id="statusText" class="text-[11px] font-bold text-slate-400 block mt-0.5">Uruchamianie...</span>
         </div>
       </div>
@@ -207,7 +207,7 @@
       </div>
 
       <button id="calibrateBgBtn" class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-extrabold text-sky-300 uppercase tracking-wider">
-        Skalibruj pustą bramkę (Zapamiętaj tło)
+        Skalibruj pustą bramkę (Opóźnienie 5 s)
       </button>
     </section>
 

@@ -286,11 +286,45 @@ function resetSession() {
   updateStatusHeader('Gotowy — skalibruj pustą bramkę', 'text-slate-400', 'bg-slate-500');
 }
 
-document.getElementById('calibrateBgBtn').addEventListener('click', () => {
-  if (engine.calibrateBackground()) {
-    playTone(660, 80, 'sine', 0.2);
-    updateStatusHeader('Zapisano tło pustej bramki', 'text-sky-400', 'bg-sky-400');
+let calTimer = null;
+const calibrateBgBtn = document.getElementById('calibrateBgBtn');
+
+function cancelCalibrationCountdown() {
+  if (calTimer) {
+    clearInterval(calTimer);
+    calTimer = null;
   }
+  calibrateBgBtn.textContent = 'Skalibruj pustą bramkę (Opóźnienie 5 s)';
+}
+
+calibrateBgBtn.addEventListener('click', () => {
+  if (calTimer) {
+    cancelCalibrationCountdown();
+    updateStatusHeader('Anulowano kalibrację tła', 'text-slate-400', 'bg-slate-500');
+    return;
+  }
+
+  let sec = 5;
+  calibrateBgBtn.textContent = `ODEJDŹ OD BRAMKI... (${sec} s) — Kliknij, by anulować`;
+  updateStatusHeader(`Kalibracja tła za ${sec} s...`, 'text-amber-400', 'bg-amber-400');
+  playTone(520, 70, 'sine', 0.2);
+
+  calTimer = setInterval(() => {
+    sec--;
+    if (sec > 0) {
+      calibrateBgBtn.textContent = `ODEJDŹ OD BRAMKI... (${sec} s) — Kliknij, by anulować`;
+      updateStatusHeader(`Kalibracja tła za ${sec} s...`, 'text-amber-400', 'bg-amber-400');
+      playTone(520, 70, 'sine', 0.2);
+    } else {
+      cancelCalibrationCountdown();
+      if (engine.calibrateBackground()) {
+        playTone(880, 90, 'triangle', 0.25);
+        setTimeout(() => playTone(1174, 140, 'triangle', 0.25), 100);
+        speakText('Tło zapisane', state.voiceEnabled);
+        updateStatusHeader('Zapisano tło pustej bramki', 'text-sky-400', 'bg-sky-400');
+      }
+    }
+  }, 1000);
 });
 
 document.getElementById('armGateBtn').addEventListener('click', () => {
@@ -303,7 +337,10 @@ document.getElementById('armGateBtn').addEventListener('click', () => {
   }
 
   resetSession();
-  engine.calibrateBackground();
+  cancelCalibrationCountdown();
+  if (!engine.bgLuma) {
+    engine.calibrateBackground();
+  }
 
   if (state.mode === 'flyby') {
     state.status = 'armed_wait_start';
