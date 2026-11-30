@@ -1,7 +1,7 @@
 {
-  "name": "WhoopTimer FPV v2.2",
+  "name": "WhoopTimer FPV v2.3",
   "short_name": "WhoopTimer",
-  "description": "Lap Timer FPV dla Whoopów z fuzją Audio+Wideo, wykresami na żywo i podglądem bramki na laptopie",
+  "description": "Lap Timer FPV dla Whoopów — szeroki kokpit na laptopie, zdalna zmiana ustawień i telemetria na żywo",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

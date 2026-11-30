@@ -12,7 +12,7 @@ const video = document.getElementById('cameraVideo');
 const overlay = document.getElementById('overlayCanvas');
 const engine = new GateVisionEngine(video, overlay);
 const mic = new AcousticWhoopSensor();
-const chart = new TelemetryChart(document.getElementById('telemetryChart'), 75);
+const chart = new TelemetryChart(document.getElementById('telemetryChart'), 90);
 const remote = new RemoteLink();
 
 const state = {
@@ -36,7 +36,8 @@ const state = {
   autoSnapEnabled: true,
   lastGateArmed: false,
   lastGateCooldown: false,
-  lastAudioWin: false
+  lastAudioWin: false,
+  suppressConfigBroadcast: false
 };
 
 // PWA Service Worker
@@ -101,6 +102,188 @@ function updateTelemetryHUD(fps, motion, motionThresh, audio, audioThresh, senso
     `Ruch: ${motion.toFixed(1)}% / ${motionThresh.toFixed(1)}%`;
   document.getElementById('chartAudioPill').textContent =
     `Audio: ${audio.toFixed(0)} / ${audioThresh}`;
+}
+
+function getCurrentGateConfig() {
+  return {
+    sensorMode: state.sensorMode,
+    targetFps: engine.targetFps,
+    targetRes: engine.targetRes,
+    useWebCodecs: engine.useWebCodecs,
+    triggerAreaPercent: engine.triggerAreaPercent,
+    audioThresh: mic.threshold,
+    pixelDiffThreshold: engine.pixelDiffThreshold,
+    minLapSec: state.minLapSec,
+    roi: { ...engine.roi },
+    voiceEnabled: state.voiceEnabled,
+    autoAdaptBg: engine.autoAdaptBg,
+    bufferEnabled: engine.bufferEnabled
+  };
+}
+
+function broadcastConfigToConsole() {
+  if (state.role !== 'gate' || !remote.connected) return;
+  remote.send({
+    type: 'GATE_CONFIG_SYNC',
+    config: getCurrentGateConfig()
+  });
+}
+
+function sendConfigPatchToGate(patch) {
+  if (state.role !== 'console' || !remote.connected) return;
+  remote.send({
+    type: 'CMD_UPDATE_CONFIG',
+    patch
+  });
+}
+
+function syncSettingsControlsFromConfig(cfg) {
+  if (!cfg) return;
+  state.suppressConfigBroadcast = true;
+
+  if (cfg.sensorMode) {
+    state.sensorMode = cfg.sensorMode;
+    document.querySelectorAll('.sensor-btn').forEach((b) => {
+      b.className = b.getAttribute('data-sensor') === cfg.sensorMode
+        ? 'sensor-btn py-2 rounded-xl text-[11px] font-black uppercase bg-sky-500 text-slate-950 transition'
+        : 'sensor-btn py-2 rounded-xl text-[11px] font-bold uppercase text-slate-400 hover:text-white transition';
+    });
+  }
+
+  if (typeof cfg.targetFps === 'number') {
+    engine.targetFps = cfg.targetFps;
+    document.querySelectorAll('.fps-btn').forEach((b) => {
+      b.className = Number(b.getAttribute('data-fps')) === cfg.targetFps
+        ? 'fps-btn py-2.5 rounded-xl text-xs font-black bg-orange-500 text-slate-950'
+        : 'fps-btn py-2.5 rounded-xl text-xs font-bold text-slate-400 hover:text-white';
+    });
+  }
+
+  if (cfg.targetRes) {
+    engine.targetRes = cfg.targetRes;
+    document.getElementById('resSelect').value = cfg.targetRes;
+  }
+
+  if (typeof cfg.useWebCodecs === 'boolean') {
+    engine.useWebCodecs = cfg.useWebCodecs;
+    document.getElementById('webCodecsToggle').checked = cfg.useWebCodecs;
+  }
+
+  if (typeof cfg.triggerAreaPercent === 'number') {
+    engine.triggerAreaPercent = cfg.triggerAreaPercent;
+    document.getElementById('threshAreaSlider').value = cfg.triggerAreaPercent;
+    document.getElementById('threshAreaVal').textContent = `${cfg.triggerAreaPercent.toFixed(1)}%`;
+    document.getElementById('threshHudLabel').textContent = `${cfg.triggerAreaPercent.toFixed(1)}%`;
+  }
+
+  if (typeof cfg.audioThresh === 'number') {
+    mic.threshold = cfg.audioThresh;
+    document.getElementById('audioThreshSlider').value = cfg.audioThresh;
+    document.getElementById('audioThreshVal').textContent = `${cfg.audioThresh}`;
+  }
+
+  if (typeof cfg.pixelDiffThreshold === 'number') {
+    engine.pixelDiffThreshold = cfg.pixelDiffThreshold;
+    document.getElementById('pixelDiffSlider').value = cfg.pixelDiffThreshold;
+    document.getElementById('pixelDiffVal').textContent = `${cfg.pixelDiffThreshold}`;
+  }
+
+  if (typeof cfg.minLapSec === 'number') {
+    state.minLapSec = cfg.minLapSec;
+    document.getElementById('minLapSlider').value = cfg.minLapSec;
+    document.getElementById('minLapVal').textContent = `${cfg.minLapSec.toFixed(1)} s`;
+  }
+
+  if (cfg.roi) {
+    engine.roi = { ...engine.roi, ...cfg.roi };
+    document.getElementById('roiXSlider').value = engine.roi.x;
+    document.getElementById('roiXVal').textContent = `${engine.roi.x}%`;
+    document.getElementById('roiYSlider').value = engine.roi.y;
+    document.getElementById('roiYVal').textContent = `${engine.roi.y}%`;
+    document.getElementById('roiWSlider').value = engine.roi.w;
+    document.getElementById('roiWVal').textContent = `${engine.roi.w}%`;
+    document.getElementById('roiHSlider').value = engine.roi.h;
+    document.getElementById('roiHVal').textContent = `${engine.roi.h}%`;
+  }
+
+  if (typeof cfg.voiceEnabled === 'boolean') {
+    state.voiceEnabled = cfg.voiceEnabled;
+    document.getElementById('voiceToggle').checked = cfg.voiceEnabled;
+  }
+
+  if (typeof cfg.autoAdaptBg === 'boolean') {
+    engine.autoAdaptBg = cfg.autoAdaptBg;
+    document.getElementById('autoAdaptToggle').checked = cfg.autoAdaptBg;
+  }
+
+  if (typeof cfg.bufferEnabled === 'boolean') {
+    engine.bufferEnabled = cfg.bufferEnabled;
+    document.getElementById('bufferToggle').checked = cfg.bufferEnabled;
+  }
+
+  state.suppressConfigBroadcast = false;
+}
+
+async function applyConfigPatchLocal(patch) {
+  if (!patch) return;
+  let cameraRestartNeeded = false;
+  let sensorModeChanged = false;
+
+  if (patch.sensorMode && patch.sensorMode !== state.sensorMode) {
+    state.sensorMode = patch.sensorMode;
+    sensorModeChanged = true;
+  }
+  if (typeof patch.targetFps === 'number' && patch.targetFps !== engine.targetFps) {
+    engine.targetFps = patch.targetFps;
+    cameraRestartNeeded = true;
+  }
+  if (patch.targetRes && patch.targetRes !== engine.targetRes) {
+    engine.targetRes = patch.targetRes;
+    cameraRestartNeeded = true;
+  }
+  if (typeof patch.useWebCodecs === 'boolean' && patch.useWebCodecs !== engine.useWebCodecs) {
+    engine.useWebCodecs = patch.useWebCodecs;
+    cameraRestartNeeded = true;
+  }
+  if (typeof patch.triggerAreaPercent === 'number') {
+    engine.triggerAreaPercent = patch.triggerAreaPercent;
+  }
+  if (typeof patch.audioThresh === 'number') {
+    mic.threshold = patch.audioThresh;
+  }
+  if (typeof patch.pixelDiffThreshold === 'number') {
+    engine.pixelDiffThreshold = patch.pixelDiffThreshold;
+  }
+  if (typeof patch.minLapSec === 'number') {
+    state.minLapSec = patch.minLapSec;
+  }
+  if (patch.roi) {
+    engine.roi = { ...engine.roi, ...patch.roi };
+  }
+  if (typeof patch.voiceEnabled === 'boolean') {
+    state.voiceEnabled = patch.voiceEnabled;
+  }
+  if (typeof patch.autoAdaptBg === 'boolean') {
+    engine.autoAdaptBg = patch.autoAdaptBg;
+  }
+  if (typeof patch.bufferEnabled === 'boolean') {
+    engine.bufferEnabled = patch.bufferEnabled;
+    if (!engine.bufferEnabled) engine.ringBuffer = [];
+  }
+
+  syncSettingsControlsFromConfig(getCurrentGateConfig());
+
+  if (state.role === 'gate') {
+    if (sensorModeChanged) {
+      await applySensorsForCurrentMode();
+    } else if (cameraRestartNeeded && state.sensorMode !== 'audio') {
+      await applyCameraConfig();
+    }
+    broadcastConfigToConsole();
+    if (cameraRestartNeeded || patch.roi) {
+      sendGateSnapshot('cfg_update');
+    }
+  }
 }
 
 async function applySensorsForCurrentMode() {
@@ -239,7 +422,6 @@ setInterval(() => {
       });
     }
   } else if (state.role === 'console' && remote.connected) {
-    // Heartbeat freshness indicator on Laptop
     const hbEl = document.getElementById('consoleHeartbeat');
     if (state.lastTelemetryRxMs === 0) {
       hbEl.textContent = 'CZEKAM NA BRAMKĘ...';
@@ -457,7 +639,7 @@ function renderLapsList() {
     row.className = 'bg-slate-950 border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-3';
     row.innerHTML = `
       <div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
           <span class="text-[11px] font-black px-2 py-0.5 rounded bg-orange-500/20 text-orange-300 uppercase">
             OKR. ${lap.lapNum}
           </span>
@@ -689,7 +871,7 @@ document.getElementById('manualPassBtn').addEventListener('click', () => {
   }
 });
 
-// Sensor Mode switching
+// Sensor Mode switching (on Gate: local; on Console: sends patch to Gate)
 function setSensorModeUI(mode) {
   state.sensorMode = mode;
   document.querySelectorAll('.sensor-btn').forEach((b) => {
@@ -697,7 +879,12 @@ function setSensorModeUI(mode) {
       ? 'sensor-btn py-2 rounded-xl text-[11px] font-black uppercase bg-sky-500 text-slate-950 transition'
       : 'sensor-btn py-2 rounded-xl text-[11px] font-bold uppercase text-slate-400 hover:text-white transition';
   });
-  applySensorsForCurrentMode();
+  if (state.role === 'console') {
+    if (!state.suppressConfigBroadcast) sendConfigPatchToGate({ sensorMode: mode });
+  } else {
+    applySensorsForCurrentMode();
+    if (!state.suppressConfigBroadcast) broadcastConfigToConsole();
+  }
 }
 
 document.querySelectorAll('.sensor-btn').forEach((btn) => {
@@ -710,6 +897,7 @@ function applyRoleUI(role) {
   chart.clear();
   state.lastTelemetryRxMs = 0;
 
+  const mainContainer = document.getElementById('mainContainer');
   const gateSection = document.getElementById('gateSensorSection');
   const consoleSection = document.getElementById('consoleModeSection');
   const gateBtn = document.getElementById('roleGateBtn');
@@ -718,12 +906,14 @@ function applyRoleUI(role) {
   if (role === 'console') {
     engine.stopCamera();
     mic.stop();
+    mainContainer.className = 'max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4 flex-1 flex flex-col gap-4';
     gateSection.classList.add('hidden');
     consoleSection.classList.remove('hidden');
     consoleBtn.className = 'py-2.5 rounded-xl text-xs font-black uppercase bg-indigo-500 text-white transition';
     gateBtn.className = 'py-2.5 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white transition';
     updateStatusHeader('Tryb Konsoli (Laptop) — połącz z pokojem bramki', 'text-indigo-300', 'bg-indigo-400');
   } else {
+    mainContainer.className = 'max-w-xl w-full mx-auto px-4 pt-3 flex-1 flex flex-col gap-3';
     gateSection.classList.remove('hidden');
     consoleSection.classList.add('hidden');
     gateBtn.className = 'py-2.5 rounded-xl text-xs font-black uppercase bg-orange-500 text-slate-950 transition';
@@ -751,9 +941,11 @@ document.getElementById('connectRemoteBtn').addEventListener('click', () => {
         statusEl.className = 'text-emerald-400 font-bold text-xs';
         if (state.role === 'console') {
           remote.send({ type: 'CMD_REQUEST_STATE' });
+          remote.send({ type: 'CMD_REQUEST_CONFIG' });
           remote.send({ type: 'CMD_REQUEST_SNAPSHOT' });
         } else {
           broadcastStateToConsole('STATE_SYNC');
+          broadcastConfigToConsole();
           sendGateSnapshot('connect');
         }
       } else {
@@ -769,10 +961,14 @@ function handleRemoteMessage(msg) {
   if (state.role === 'gate') {
     if (msg.type === 'CMD_REQUEST_STATE') {
       broadcastStateToConsole('STATE_SYNC');
+    } else if (msg.type === 'CMD_REQUEST_CONFIG') {
+      broadcastConfigToConsole();
     } else if (msg.type === 'CMD_REQUEST_SNAPSHOT') {
       sendGateSnapshot('manual');
     } else if (msg.type === 'CMD_SET_AUTOSNAP') {
       state.autoSnapEnabled = Boolean(msg.enabled);
+    } else if (msg.type === 'CMD_UPDATE_CONFIG' && msg.patch) {
+      applyConfigPatchLocal(msg.patch);
     } else if (msg.type === 'CMD_CALIBRATE_BG') {
       triggerCalibrationLocal();
     } else if (msg.type === 'CMD_ARM_OR_STOP') {
@@ -794,6 +990,13 @@ function handleRemoteMessage(msg) {
 
   // CONSOLE (LAPTOP) RECEIVING FROM PHONE GATE
   if (state.role === 'console') {
+    if (msg.type === 'GATE_CONFIG_SYNC' && msg.config) {
+      state.lastTelemetryRxMs = performance.now();
+      syncSettingsControlsFromConfig(msg.config);
+      document.getElementById('consoleSyncHint').textContent = 'Zsynchronizowano z ustawieniami bramki';
+      return;
+    }
+
     if (msg.type === 'TELEMETRY') {
       state.lastTelemetryRxMs = performance.now();
       chart.push({
@@ -959,29 +1162,53 @@ document.querySelectorAll('.laps-btn').forEach((btn) => {
 
 // Settings Modal
 const settingsModal = document.getElementById('settingsModal');
-document.getElementById('openSettingsBtn').addEventListener('click', () => settingsModal.classList.remove('hidden'));
+document.getElementById('openSettingsBtn').addEventListener('click', () => {
+  if (state.role === 'console' && remote.connected) {
+    remote.send({ type: 'CMD_REQUEST_CONFIG' });
+  }
+  settingsModal.classList.remove('hidden');
+});
 document.getElementById('closeSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
 document.getElementById('doneSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
 
 document.querySelectorAll('.fps-btn').forEach((btn) => {
   btn.addEventListener('click', async () => {
-    engine.targetFps = Number(btn.getAttribute('data-fps'));
+    const fps = Number(btn.getAttribute('data-fps'));
     document.querySelectorAll('.fps-btn').forEach((b) => {
       b.className = 'fps-btn py-2.5 rounded-xl text-xs font-bold text-slate-400 hover:text-white';
     });
     btn.className = 'fps-btn py-2.5 rounded-xl text-xs font-black bg-orange-500 text-slate-950';
-    await applyCameraConfig();
+
+    if (state.role === 'console') {
+      engine.targetFps = fps;
+      if (!state.suppressConfigBroadcast) sendConfigPatchToGate({ targetFps: fps });
+    } else {
+      engine.targetFps = fps;
+      await applyCameraConfig();
+      if (!state.suppressConfigBroadcast) broadcastConfigToConsole();
+    }
   });
 });
 
 document.getElementById('resSelect').addEventListener('change', async (e) => {
-  engine.targetRes = e.target.value;
-  await applyCameraConfig();
+  const res = e.target.value;
+  engine.targetRes = res;
+  if (state.role === 'console') {
+    if (!state.suppressConfigBroadcast) sendConfigPatchToGate({ targetRes: res });
+  } else {
+    await applyCameraConfig();
+    if (!state.suppressConfigBroadcast) broadcastConfigToConsole();
+  }
 });
 
 document.getElementById('switchCamBtn').addEventListener('click', async () => {
   engine.facingMode = engine.facingMode === 'environment' ? 'user' : 'environment';
-  await applyCameraConfig();
+  if (state.role === 'console') {
+    if (!state.suppressConfigBroadcast) sendConfigPatchToGate({ switchCam: true });
+  } else {
+    await applyCameraConfig();
+    if (!state.suppressConfigBroadcast) broadcastConfigToConsole();
+  }
 });
 
 document.getElementById('videoUploadInput').addEventListener('change', (e) => {
@@ -992,42 +1219,126 @@ document.getElementById('videoUploadInput').addEventListener('change', (e) => {
 });
 
 const webCodecsToggle = document.getElementById('webCodecsToggle');
-if (!engine.webCodecsSupported) {
+if (!engine.webCodecsSupported && state.role !== 'console') {
   webCodecsToggle.disabled = true;
   document.getElementById('webCodecsLabel').textContent = 'WebCodecs (nieobsługiwane w tej przeglądarce)';
 }
 webCodecsToggle.addEventListener('change', async (e) => {
-  engine.useWebCodecs = e.target.checked;
-  await applyCameraConfig();
+  const enabled = e.target.checked;
+  engine.useWebCodecs = enabled;
+  if (state.role === 'console') {
+    if (!state.suppressConfigBroadcast) sendConfigPatchToGate({ useWebCodecs: enabled });
+  } else {
+    await applyCameraConfig();
+    if (!state.suppressConfigBroadcast) broadcastConfigToConsole();
+  }
 });
 
-const bindSlider = (id, valId, suffix, onChange) => {
+const bindSlider = (id, valId, formatter, onCommit) => {
   const el = document.getElementById(id);
   const out = document.getElementById(valId);
   el.addEventListener('input', (e) => {
     const v = Number(e.target.value);
-    out.textContent = `${v}${suffix}`;
-    onChange(v);
+    out.textContent = formatter(v);
+    onCommit(v, false);
+  });
+  el.addEventListener('change', (e) => {
+    const v = Number(e.target.value);
+    out.textContent = formatter(v);
+    onCommit(v, true);
   });
 };
 
-bindSlider('threshAreaSlider', 'threshAreaVal', '%', (v) => {
-  engine.triggerAreaPercent = v;
-  document.getElementById('threshHudLabel').textContent = `${v.toFixed(1)}%`;
-});
-bindSlider('pixelDiffSlider', 'pixelDiffVal', '', (v) => { engine.pixelDiffThreshold = v; });
-bindSlider('audioThreshSlider', 'audioThreshVal', '', (v) => { mic.threshold = v; });
-bindSlider('minLapSlider', 'minLapVal', ' s', (v) => { state.minLapSec = v; });
-bindSlider('roiXSlider', 'roiXVal', '%', (v) => { engine.roi.x = v; });
-bindSlider('roiYSlider', 'roiYVal', '%', (v) => { engine.roi.y = v; });
-bindSlider('roiWSlider', 'roiWVal', '%', (v) => { engine.roi.w = v; });
-bindSlider('roiHSlider', 'roiHVal', '%', (v) => { engine.roi.h = v; });
+bindSlider(
+  'threshAreaSlider',
+  'threshAreaVal',
+  (v) => `${v.toFixed(1)}%`,
+  (v, isFinal) => {
+    engine.triggerAreaPercent = v;
+    document.getElementById('threshHudLabel').textContent = `${v.toFixed(1)}%`;
+    if (state.suppressConfigBroadcast) return;
+    if (state.role === 'console' && isFinal) sendConfigPatchToGate({ triggerAreaPercent: v });
+    else if (state.role === 'gate' && isFinal) broadcastConfigToConsole();
+  }
+);
 
-document.getElementById('voiceToggle').addEventListener('change', (e) => { state.voiceEnabled = e.target.checked; });
-document.getElementById('autoAdaptToggle').addEventListener('change', (e) => { engine.autoAdaptBg = e.target.checked; });
+bindSlider(
+  'audioThreshSlider',
+  'audioThreshVal',
+  (v) => `${v}`,
+  (v, isFinal) => {
+    mic.threshold = v;
+    if (state.suppressConfigBroadcast) return;
+    if (state.role === 'console' && isFinal) sendConfigPatchToGate({ audioThresh: v });
+    else if (state.role === 'gate' && isFinal) broadcastConfigToConsole();
+  }
+);
+
+bindSlider(
+  'pixelDiffSlider',
+  'pixelDiffVal',
+  (v) => `${v}`,
+  (v, isFinal) => {
+    engine.pixelDiffThreshold = v;
+    if (state.suppressConfigBroadcast) return;
+    if (state.role === 'console' && isFinal) sendConfigPatchToGate({ pixelDiffThreshold: v });
+    else if (state.role === 'gate' && isFinal) broadcastConfigToConsole();
+  }
+);
+
+bindSlider(
+  'minLapSlider',
+  'minLapVal',
+  (v) => `${v.toFixed(1)} s`,
+  (v, isFinal) => {
+    state.minLapSec = v;
+    if (state.suppressConfigBroadcast) return;
+    if (state.role === 'console' && isFinal) sendConfigPatchToGate({ minLapSec: v });
+    else if (state.role === 'gate' && isFinal) broadcastConfigToConsole();
+  }
+);
+
+const onRoiChange = (axis, v, isFinal) => {
+  engine.roi[axis] = v;
+  if (state.suppressConfigBroadcast) return;
+  if (state.role === 'console' && isFinal) {
+    sendConfigPatchToGate({ roi: { [axis]: v } });
+  } else if (state.role === 'gate') {
+    if (isFinal) {
+      broadcastConfigToConsole();
+      sendGateSnapshot('roi_change');
+    }
+  }
+};
+
+bindSlider('roiXSlider', 'roiXVal', (v) => `${v}%`, (v, isFinal) => onRoiChange('x', v, isFinal));
+bindSlider('roiYSlider', 'roiYVal', (v) => `${v}%`, (v, isFinal) => onRoiChange('y', v, isFinal));
+bindSlider('roiWSlider', 'roiWVal', (v) => `${v}%`, (v, isFinal) => onRoiChange('w', v, isFinal));
+bindSlider('roiHSlider', 'roiHVal', (v) => `${v}%`, (v, isFinal) => onRoiChange('h', v, isFinal));
+
+document.getElementById('voiceToggle').addEventListener('change', (e) => {
+  const v = e.target.checked;
+  state.voiceEnabled = v;
+  if (state.suppressConfigBroadcast) return;
+  if (state.role === 'console') sendConfigPatchToGate({ voiceEnabled: v });
+  else broadcastConfigToConsole();
+});
+
+document.getElementById('autoAdaptToggle').addEventListener('change', (e) => {
+  const v = e.target.checked;
+  engine.autoAdaptBg = v;
+  if (state.suppressConfigBroadcast) return;
+  if (state.role === 'console') sendConfigPatchToGate({ autoAdaptBg: v });
+  else broadcastConfigToConsole();
+});
+
 document.getElementById('bufferToggle').addEventListener('change', (e) => {
-  engine.bufferEnabled = e.target.checked;
-  if (!engine.bufferEnabled) engine.ringBuffer = [];
+  const v = e.target.checked;
+  engine.bufferEnabled = v;
+  if (!v) engine.ringBuffer = [];
+  if (state.suppressConfigBroadcast) return;
+  if (state.role === 'console') sendConfigPatchToGate({ bufferEnabled: v });
+  else broadcastConfigToConsole();
 });
 
 const params = new URLSearchParams(window.location.search);
