@@ -7,24 +7,20 @@ export class AcousticWhoopSensor {
     this.running = false;
     this.intervalId = null;
 
-    // Whoop 65mm motor band (Hz)
     this.minFreqHz = 1800;
     this.maxFreqHz = 6200;
     this.binStart = 0;
     this.binEnd = 0;
 
-    // Detection parameters
-    this.threshold = 35; // 0..100 normalized band energy above noise floor
+    this.threshold = 35;
     this.noiseFloor = 8;
-    this.currentLevel = 0; // 0..100
-    this.windowDurationMs = 450; // How long audio keeps the fusion gate window open
+    this.currentLevel = 0;
+    this.windowDurationMs = 450;
     this.lastAboveThreshMs = 0;
 
-    // Rolling high-res energy buffer (10ms steps, ~300ms history) for peak timestamping
     this.history = [];
     this.maxHistoryMs = 300;
 
-    // Pure-audio peak tracker
     this.inPeak = false;
     this.peakLevel = 0;
     this.peakPerfMs = 0;
@@ -51,8 +47,6 @@ export class AcousticWhoopSensor {
       }
 
       const source = this.ctx.createMediaStreamSource(stream);
-
-      // Bandpass filter centered around 3.5 kHz to isolate brushless whoop whine & reject voice
       const bandpass = this.ctx.createBiquadFilter();
       bandpass.type = 'bandpass';
       bandpass.frequency.value = 3500;
@@ -74,7 +68,7 @@ export class AcousticWhoopSensor {
       this.running = true;
       this.history = [];
       this.inPeak = false;
-      this.intervalId = setInterval(() => this._sample(), 10); // 100 Hz sampling (~10ms resolution)
+      this.intervalId = setInterval(() => this._sample(), 10);
       return { ok: true, sampleRate };
     } catch (err) {
       return { ok: false, error: err.message || 'Brak dostępu do mikrofonu' };
@@ -119,10 +113,9 @@ export class AcousticWhoopSensor {
       sum += this.freqData[i];
       count++;
     }
-    const avgByte = count > 0 ? sum / count : 0; // 0..255
+    const avgByte = count > 0 ? sum / count : 0;
     const rawPercent = (avgByte / 255) * 100;
 
-    // Very slow ambient noise floor tracking when quiet
     if (rawPercent < this.noiseFloor + this.threshold * 0.35) {
       this.noiseFloor = this.noiseFloor * 0.992 + rawPercent * 0.008;
     }
@@ -147,7 +140,6 @@ export class AcousticWhoopSensor {
         this.peakPerfMs = nowPerf;
       }
     } else if (this.inPeak) {
-      // Wait 45ms after peak to confirm drone is moving away, then emit exact peak timestamp
       if (nowPerf - this.peakPerfMs >= 45) {
         const peakTs = this.peakPerfMs;
         const peakVal = this.peakLevel;
@@ -172,7 +164,6 @@ export class AcousticWhoopSensor {
     return this.running && (nowPerf - this.lastAboveThreshMs <= this.windowDurationMs);
   }
 
-  // Returns timestamp of highest whoop sound energy within last lookbackMs (for sub-frame fusion accuracy)
   getRecentPeakTimestamp(nowPerf, lookbackMs = 180) {
     let bestLevel = -1;
     let bestMs = nowPerf;

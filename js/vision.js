@@ -11,11 +11,19 @@ export class GateVisionEngine {
     this.procCanvas.height = this.procH;
     this.procCtx = this.procCanvas.getContext('2d', { willReadFrequently: true });
 
+    // Dedicated tiny canvas for remote MQTT gate preview snapshots (160x90, ~3KB JPEG)
+    this.snapW = 160;
+    this.snapH = 90;
+    this.snapCanvas = document.createElement('canvas');
+    this.snapCanvas.width = this.snapW;
+    this.snapCanvas.height = this.snapH;
+    this.snapCtx = this.snapCanvas.getContext('2d');
+
     this.bgLuma = null;
     this.facingMode = 'environment';
     this.targetFps = 30;
     this.targetRes = '640x480';
-    this.useWebCodecs = false; // Experimental mode 2 (MediaStreamTrackProcessor)
+    this.useWebCodecs = false;
     this.webCodecsSupported = typeof window !== 'undefined' && 'MediaStreamTrackProcessor' in window;
     this.webCodecsReader = null;
     this.webCodecsActive = false;
@@ -23,7 +31,7 @@ export class GateVisionEngine {
 
     this.roi = { x: 15, y: 15, w: 70, h: 70 };
     this.pixelDiffThreshold = 28;
-    this.triggerAreaPercent = 4.5;
+    this.triggerAreaPercent = 2.0;
     this.autoAdaptBg = true;
     this.bufferEnabled = true;
 
@@ -116,6 +124,31 @@ export class GateVisionEngine {
     }
   }
 
+  capturePreviewJpeg(isArmed = false, isTriggered = false, isCooldown = false, audioWindowOpen = false) {
+    if (this.video.readyState < 2 || this.video.videoWidth === 0) return null;
+    try {
+      this.snapCtx.drawImage(this.video, 0, 0, this.snapW, this.snapH);
+      const rx = Math.floor((this.roi.x / 100) * this.snapW);
+      const ry = Math.floor((this.roi.y / 100) * this.snapH);
+      const rw = Math.floor((this.roi.w / 100) * this.snapW);
+      const rh = Math.floor((this.roi.h / 100) * this.snapH);
+
+      let color = '#64748b';
+      if (isTriggered) color = '#10b981';
+      else if (isCooldown) color = '#f59e0b';
+      else if (isArmed && audioWindowOpen) color = '#38bdf8';
+      else if (isArmed) color = '#f97316';
+
+      this.snapCtx.strokeStyle = color;
+      this.snapCtx.lineWidth = 2;
+      this.snapCtx.strokeRect(rx, ry, rw, rh);
+
+      return this.snapCanvas.toDataURL('image/jpeg', 0.45);
+    } catch (e) {
+      return null;
+    }
+  }
+
   _startWebCodecsLoop(track) {
     try {
       const processor = new window.MediaStreamTrackProcessor({ track });
@@ -137,7 +170,6 @@ export class GateVisionEngine {
           try {
             await this._processWebCodecsFrame(frame, nowPerf);
           } catch (e) {
-            // Fallback silently if format unsupported
           } finally {
             frame.close();
           }
@@ -170,7 +202,6 @@ export class GateVisionEngine {
     const yStride = (layout && layout[0] && layout[0].stride) ? layout[0].stride : fw;
     const yOffset = (layout && layout[0] && layout[0].offset) ? layout[0].offset : 0;
 
-    // Sample directly onto our 96x54 grid from the raw Y (luma) plane!
     const size = this.procW * this.procH;
     const isCalibrating = !this.bgLuma;
     if (isCalibrating) {
@@ -260,7 +291,7 @@ export class GateVisionEngine {
 
   calibrateBackground() {
     if (this.webCodecsActive) {
-      this.bgLuma = null; // Next WebCodecs frame will immediately capture clean background
+      this.bgLuma = null;
       return true;
     }
     if (this.video.readyState < 2) return false;
@@ -293,7 +324,6 @@ export class GateVisionEngine {
   _tick(nowPerf) {
     if (!this.running) return;
 
-    // If WebCodecs is handling vision frames, this rAF only keeps UI timer smooth
     if (this.webCodecsActive) {
       if (this.onFrameProcessed) {
         this.onFrameProcessed({
@@ -427,7 +457,7 @@ export class GateVisionEngine {
     let color = '#64748b';
     if (isTriggered) color = '#10b981';
     else if (isCooldown) color = '#f59e0b';
-    else if (isArmed && audioWindowOpen) color = '#38bdf8'; // Cyan: Audio window active!
+    else if (isArmed && audioWindowOpen) color = '#38bdf8';
     else if (isArmed) color = '#f97316';
 
     this.overlayCtx.strokeStyle = color;

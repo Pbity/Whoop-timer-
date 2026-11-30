@@ -1,9 +1,9 @@
 import { GateVisionEngine } from './vision.js';
 import { AcousticWhoopSensor } from './audio_sensor.js';
+import { TelemetryChart } from './chart.js';
 import { playTone, playLapBeep, playRaceFinishTone, speakText } from './audio.js';
 import { RemoteLink } from './remote.js';
 
-// Signal to inline diagnostic banner that ES modules loaded cleanly!
 window.__WHOOPTIMER_READY = true;
 const diagBanner = document.getElementById('diagErrorBanner');
 if (diagBanner) diagBanner.classList.add('hidden');
@@ -12,22 +12,31 @@ const video = document.getElementById('cameraVideo');
 const overlay = document.getElementById('overlayCanvas');
 const engine = new GateVisionEngine(video, overlay);
 const mic = new AcousticWhoopSensor();
+const chart = new TelemetryChart(document.getElementById('telemetryChart'), 75);
 const remote = new RemoteLink();
 
 const state = {
   role: 'gate', // 'gate' | 'console'
-  sensorMode: 'fusion', // 'fusion' (Audio+Wideo) | 'vision' (Tylko Kamera) | 'audio' (Tylko Mikrofon)
+  sensorMode: 'fusion', // 'fusion' | 'vision' | 'audio'
   mode: 'flyby', // 'flyby' | 'countdown'
   targetLaps: 0,
   minLapSec: 3.0,
   voiceEnabled: true,
 
-  status: 'idle', // 'idle' | 'countdown' | 'armed_wait_start' | 'running' | 'finished'
+  status: 'idle',
   raceStartPerfMs: 0,
   lastPassPerfMs: 0,
   laps: [],
   bestLapMs: Infinity,
-  editingLap: null
+  editingLap: null,
+
+  // Telemetry & Remote Preview
+  lastTelemetryRxMs: 0,
+  pendingTriggerFlag: false,
+  autoSnapEnabled: true,
+  lastGateArmed: false,
+  lastGateCooldown: false,
+  lastAudioWin: false
 };
 
 // PWA Service Worker
@@ -85,6 +94,15 @@ function updateStatusHeader(label, colorClass, dotClass) {
   dot.className = `w-3 h-3 rounded-full ${dotClass}`;
 }
 
+function updateTelemetryHUD(fps, motion, motionThresh, audio, audioThresh, sensorMode) {
+  document.getElementById('chartFpsPill').textContent =
+    sensorMode === 'audio' ? '100 Hz AUDIO' : `${fps} FPS`;
+  document.getElementById('chartMotionPill').textContent =
+    `Ruch: ${motion.toFixed(1)}% / ${motionThresh.toFixed(1)}%`;
+  document.getElementById('chartAudioPill').textContent =
+    `Audio: ${audio.toFixed(0)} / ${audioThresh}`;
+}
+
 async function applySensorsForCurrentMode() {
   if (state.role === 'console') {
     engine.stopCamera();
@@ -110,7 +128,6 @@ async function applySensorsForCurrentMode() {
     return;
   }
 
-  // Vision or Fusion
   camWrap.classList.remove('hidden');
   calBtn.textContent = state.sensorMode === 'fusion'
     ? 'Skalibruj bramkę i szum (Opóźnienie 5 s)'
@@ -169,9 +186,88 @@ function broadcastStateToConsole(eventType = 'STATE_SYNC', extra = {}) {
   });
 }
 
+function sendGateSnapshot(reason = 'auto') {
+  if (state.role !== 'gate' || !remote.connected || state.sensorMode === 'audio') return;
+  const jpeg = engine.capturePreviewJpeg(
+    state.lastGateArmed,
+    state.pendingTriggerFlag,
+    state.lastGateCooldown,
+    state.lastAudioWin
+  );
+  if (jpeg) {
+    remote.send({
+      type: 'GATE_SNAPSHOT',
+      img: jpeg,
+      reason,
+      fps: engine.measuredFps,
+      motion: Number(engine.lastMotionPercent.toFixed(1)),
+      timeStr: new Date().toLocaleTimeString('pl-PL')
+    });
+  }
+}
+
+// 5 Hz Telemetry publisher & Local chart updater (every 200ms)
+setInterval(() => {
+  if (state.role === 'gate') {
+    const fps = state.sensorMode === 'audio' ? 100 : engine.measuredFps;
+    const motion = state.sensorMode === 'audio' ? 0 : engine.lastMotionPercent;
+    const audio = state.sensorMode === 'vision' ? 0 : mic.currentLevel;
+    const triggered = state.pendingTriggerFlag;
+    state.pendingTriggerFlag = false;
+
+    chart.push({
+      motion,
+      motionThresh: engine.triggerAreaPercent,
+      audio,
+      audioThresh: mic.threshold,
+      triggered
+    });
+    updateTelemetryHUD(fps, motion, engine.triggerAreaPercent, audio, mic.threshold, state.sensorMode);
+
+    if (remote.connected) {
+      remote.send({
+        type: 'TELEMETRY',
+        fps,
+        motion: Number(motion.toFixed(1)),
+        motionThresh: engine.triggerAreaPercent,
+        audio: Number(audio.toFixed(1)),
+        audioThresh: mic.threshold,
+        audioWindow: mic.isFusionWindowOpen(),
+        sensorMode: state.sensorMode,
+        status: state.status,
+        triggered
+      });
+    }
+  } else if (state.role === 'console' && remote.connected) {
+    // Heartbeat freshness indicator on Laptop
+    const hbEl = document.getElementById('consoleHeartbeat');
+    if (state.lastTelemetryRxMs === 0) {
+      hbEl.textContent = 'CZEKAM NA BRAMKĘ...';
+      hbEl.className = 'px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 font-black text-[10px] uppercase';
+    } else {
+      const ageSec = (performance.now() - state.lastTelemetryRxMs) / 1000;
+      if (ageSec < 2.5) {
+        hbEl.textContent = `BRAMKA ONLINE (${ageSec.toFixed(1)}s)`;
+        hbEl.className = 'px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-black text-[10px] uppercase';
+      } else {
+        hbEl.textContent = `BRAK SYGNAŁU (${ageSec.toFixed(0)}s)`;
+        hbEl.className = 'px-2 py-0.5 rounded bg-rose-500/25 border border-rose-500/50 text-rose-300 font-black text-[10px] uppercase';
+      }
+    }
+  }
+}, 200);
+
+// Auto-snapshot timer on Gate (every 2 seconds when connected and enabled)
+setInterval(() => {
+  if (state.role === 'gate' && remote.connected && state.autoSnapEnabled) {
+    sendGateSnapshot('auto');
+  }
+}, 2000);
+
 // Audio sensor callbacks
 mic.onAudioLevel = ({ level, windowOpen }) => {
   if (state.role !== 'gate') return;
+  state.lastAudioWin = windowOpen;
   document.getElementById('audioLevelVal').textContent = `${level.toFixed(0)} / ${mic.threshold}`;
   document.getElementById('audioLevelBar').style.width = `${Math.min(100, (level / Math.max(10, mic.threshold)) * 100)}%`;
   const winBadge = document.getElementById('audioWindowBadge');
@@ -208,6 +304,8 @@ engine.startLoop(({ nowPerf, motionPercent, measuredFps, source }) => {
 
   const inCooldown =
     state.status === 'running' && (nowPerf - state.lastPassPerfMs) < state.minLapSec * 1000;
+  state.lastGateCooldown = inCooldown;
+
   const cdBadge = document.getElementById('cooldownBadge');
   if (inCooldown) {
     const left = (state.minLapSec * 1000 - (nowPerf - state.lastPassPerfMs)) / 1000;
@@ -233,6 +331,8 @@ engine.startLoop(({ nowPerf, motionPercent, measuredFps, source }) => {
 
     const isArmed =
       state.status === 'armed_wait_start' || (state.status === 'running' && !inCooldown);
+    state.lastGateArmed = isArmed;
+
     const audioWindowOpen = state.sensorMode === 'fusion' ? mic.isFusionWindowOpen(nowPerf) : true;
     const motionHit = motionPercent >= engine.triggerAreaPercent;
     const triggered = isArmed && motionHit && audioWindowOpen;
@@ -244,7 +344,6 @@ engine.startLoop(({ nowPerf, motionPercent, measuredFps, source }) => {
       let srcTag = 'CAM';
       if (state.sensorMode === 'fusion') {
         const audioPeakMs = mic.getRecentPeakTimestamp(nowPerf, 180);
-        // Clamp so peak timestamp never violates minLapSec or goes before start
         const minAllowed = state.status === 'running' ? state.lastPassPerfMs + state.minLapSec * 1000 : 0;
         if (audioPeakMs >= minAllowed && audioPeakMs <= nowPerf) {
           precisePerfMs = audioPeakMs;
@@ -257,6 +356,9 @@ engine.startLoop(({ nowPerf, motionPercent, measuredFps, source }) => {
 });
 
 function handleGatePass(triggerPerfMs, triggerSrc = 'CAM') {
+  state.pendingTriggerFlag = true;
+  sendGateSnapshot('pass');
+
   if (state.status === 'armed_wait_start') {
     state.status = 'running';
     state.raceStartPerfMs = triggerPerfMs;
@@ -446,6 +548,7 @@ function triggerCalibrationLocal() {
   calibrateBgBtn.textContent = `ODEJDŹ OD BRAMKI... (${sec} s) — Anuluj`;
   updateStatusHeader(`Kalibracja za ${sec} s...`, 'text-amber-400', 'bg-amber-400');
   playTone(520, 70, 'sine', 0.2);
+  broadcastStateToConsole('BG_CALIBRATING', { sec });
 
   calTimer = setInterval(() => {
     sec--;
@@ -453,6 +556,7 @@ function triggerCalibrationLocal() {
       calibrateBgBtn.textContent = `ODEJDŹ OD BRAMKI... (${sec} s) — Anuluj`;
       updateStatusHeader(`Kalibracja za ${sec} s...`, 'text-amber-400', 'bg-amber-400');
       playTone(520, 70, 'sine', 0.2);
+      broadcastStateToConsole('BG_CALIBRATING', { sec });
     } else {
       cancelCalibrationCountdown();
       if (state.sensorMode !== 'audio') engine.calibrateBackground();
@@ -462,6 +566,7 @@ function triggerCalibrationLocal() {
       speakText('Skalibrowano', state.voiceEnabled);
       updateStatusHeader('Zapisano tło bramki i szum otoczenia', 'text-sky-400', 'bg-sky-400');
       broadcastStateToConsole('BG_CALIBRATED');
+      sendGateSnapshot('calibrated');
     }
   }, 1000);
 }
@@ -540,12 +645,26 @@ function armOrStopGateLocal() {
 }
 
 // Button handlers
-calibrateBgBtn.addEventListener('click', () => {
-  if (state.role === 'console') {
-    remote.send({ type: 'CMD_CALIBRATE_BG' });
-    updateStatusHeader('Wysłano polecenie kalibracji do bramki...', 'text-amber-400', 'bg-amber-400');
-  } else {
-    triggerCalibrationLocal();
+calibrateBgBtn.addEventListener('click', () => triggerCalibrationLocal());
+
+document.getElementById('consoleCalibrateBtn').addEventListener('click', () => {
+  if (!remote.connected) {
+    updateStatusHeader('Najpierw połącz się z pokojem bramki!', 'text-rose-400', 'bg-rose-500');
+    return;
+  }
+  remote.send({ type: 'CMD_CALIBRATE_BG' });
+  updateStatusHeader('Wysłano polecenie kalibracji tła do bramki...', 'text-amber-400', 'bg-amber-400');
+});
+
+document.getElementById('consoleRefreshSnapBtn').addEventListener('click', () => {
+  if (!remote.connected) return;
+  remote.send({ type: 'CMD_REQUEST_SNAPSHOT' });
+});
+
+document.getElementById('consoleAutoSnapToggle').addEventListener('change', (e) => {
+  state.autoSnapEnabled = e.target.checked;
+  if (remote.connected) {
+    remote.send({ type: 'CMD_SET_AUTOSNAP', enabled: state.autoSnapEnabled });
   }
 });
 
@@ -570,7 +689,7 @@ document.getElementById('manualPassBtn').addEventListener('click', () => {
   }
 });
 
-// Sensor Mode switching (Fuzja / Tylko Kamera / Tylko Mikrofon)
+// Sensor Mode switching
 function setSensorModeUI(mode) {
   state.sensorMode = mode;
   document.querySelectorAll('.sensor-btn').forEach((b) => {
@@ -578,13 +697,6 @@ function setSensorModeUI(mode) {
       ? 'sensor-btn py-2 rounded-xl text-[11px] font-black uppercase bg-sky-500 text-slate-950 transition'
       : 'sensor-btn py-2 rounded-xl text-[11px] font-bold uppercase text-slate-400 hover:text-white transition';
   });
-  // Lower motion threshold automatically in Fusion mode because audio prevents false triggers
-  if (mode === 'fusion' && engine.triggerAreaPercent === 4.5) {
-    engine.triggerAreaPercent = 2.0;
-    document.getElementById('threshAreaSlider').value = 2.0;
-    document.getElementById('threshAreaVal').textContent = '2.0%';
-    document.getElementById('threshHudLabel').textContent = '2.0%';
-  }
   applySensorsForCurrentMode();
 }
 
@@ -592,11 +704,14 @@ document.querySelectorAll('.sensor-btn').forEach((btn) => {
   btn.addEventListener('click', () => setSensorModeUI(btn.getAttribute('data-sensor')));
 });
 
-// Role Switching (Telefon Bramka vs Laptop Konsola)
+// Role Switching
 function applyRoleUI(role) {
   state.role = role;
+  chart.clear();
+  state.lastTelemetryRxMs = 0;
+
   const gateSection = document.getElementById('gateSensorSection');
-  const consoleBanner = document.getElementById('consoleModeBanner');
+  const consoleSection = document.getElementById('consoleModeSection');
   const gateBtn = document.getElementById('roleGateBtn');
   const consoleBtn = document.getElementById('roleConsoleBtn');
 
@@ -604,13 +719,13 @@ function applyRoleUI(role) {
     engine.stopCamera();
     mic.stop();
     gateSection.classList.add('hidden');
-    consoleBanner.classList.remove('hidden');
+    consoleSection.classList.remove('hidden');
     consoleBtn.className = 'py-2.5 rounded-xl text-xs font-black uppercase bg-indigo-500 text-white transition';
     gateBtn.className = 'py-2.5 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white transition';
     updateStatusHeader('Tryb Konsoli (Laptop) — połącz z pokojem bramki', 'text-indigo-300', 'bg-indigo-400');
   } else {
     gateSection.classList.remove('hidden');
-    consoleBanner.classList.add('hidden');
+    consoleSection.classList.add('hidden');
     gateBtn.className = 'py-2.5 rounded-xl text-xs font-black uppercase bg-orange-500 text-slate-950 transition';
     consoleBtn.className = 'py-2.5 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white transition';
     applySensorsForCurrentMode();
@@ -636,8 +751,10 @@ document.getElementById('connectRemoteBtn').addEventListener('click', () => {
         statusEl.className = 'text-emerald-400 font-bold text-xs';
         if (state.role === 'console') {
           remote.send({ type: 'CMD_REQUEST_STATE' });
+          remote.send({ type: 'CMD_REQUEST_SNAPSHOT' });
         } else {
           broadcastStateToConsole('STATE_SYNC');
+          sendGateSnapshot('connect');
         }
       } else {
         statusEl.textContent = info || 'Rozłączono';
@@ -652,6 +769,10 @@ function handleRemoteMessage(msg) {
   if (state.role === 'gate') {
     if (msg.type === 'CMD_REQUEST_STATE') {
       broadcastStateToConsole('STATE_SYNC');
+    } else if (msg.type === 'CMD_REQUEST_SNAPSHOT') {
+      sendGateSnapshot('manual');
+    } else if (msg.type === 'CMD_SET_AUTOSNAP') {
+      state.autoSnapEnabled = Boolean(msg.enabled);
     } else if (msg.type === 'CMD_CALIBRATE_BG') {
       triggerCalibrationLocal();
     } else if (msg.type === 'CMD_ARM_OR_STOP') {
@@ -671,17 +792,51 @@ function handleRemoteMessage(msg) {
     return;
   }
 
+  // CONSOLE (LAPTOP) RECEIVING FROM PHONE GATE
   if (state.role === 'console') {
-    if (msg.mode) setModeUI(msg.mode);
-    if (typeof msg.targetLaps === 'number') setLapsUI(msg.targetLaps);
-    if (typeof msg.fps === 'number') {
+    if (msg.type === 'TELEMETRY') {
+      state.lastTelemetryRxMs = performance.now();
+      chart.push({
+        motion: msg.motion || 0,
+        motionThresh: msg.motionThresh || 2.0,
+        audio: msg.audio || 0,
+        audioThresh: msg.audioThresh || 35,
+        triggered: Boolean(msg.triggered)
+      });
+      updateTelemetryHUD(
+        msg.fps || 0,
+        msg.motion || 0,
+        msg.motionThresh || 2.0,
+        msg.audio || 0,
+        msg.audioThresh || 35,
+        msg.sensorMode || 'fusion'
+      );
       document.getElementById('consoleGateFps').textContent =
-        msg.sensorMode === 'audio' ? '100 Hz AUDIO' : `${msg.fps} FPS`;
+        msg.sensorMode === 'audio' ? '100 Hz AUDIO' : `${msg.fps || 0} FPS`;
+      return;
+    }
+
+    if (msg.type === 'GATE_SNAPSHOT' && msg.img) {
+      state.lastTelemetryRxMs = performance.now();
+      const imgEl = document.getElementById('consoleSnapshotImg');
+      const phEl = document.getElementById('consoleSnapshotPlaceholder');
+      imgEl.src = msg.img;
+      imgEl.classList.remove('hidden');
+      phEl.classList.add('hidden');
+      document.getElementById('consoleSnapshotMeta').textContent =
+        `Podgląd bramki • ${msg.timeStr || ''} (${msg.fps || 0} FPS, ruch ${msg.motion || 0}%)`;
+      return;
+    }
+
+    if (msg.type === 'BG_CALIBRATING') {
+      updateStatusHeader(`Bramka kalibruje tło za ${msg.sec} s...`, 'text-amber-400', 'bg-amber-400');
+      playTone(520, 60, 'sine', 0.15);
+      return;
     }
 
     if (msg.type === 'BG_CALIBRATED') {
       playTone(880, 90, 'triangle', 0.2);
-      updateStatusHeader('Bramka (Telefon): Skalibrowano!', 'text-sky-400', 'bg-sky-400');
+      updateStatusHeader('Bramka (Telefon): Tło i szum skalibrowane!', 'text-sky-400', 'bg-sky-400');
       return;
     }
 
@@ -692,6 +847,14 @@ function handleRemoteMessage(msg) {
       playTone(600, 120, 'sine', 0.25);
       speakText(msg.sec === 3 ? 'Trzy' : (msg.sec === 2 ? 'Dwa' : 'Jeden'), state.voiceEnabled);
       return;
+    }
+
+    state.lastTelemetryRxMs = performance.now();
+    if (msg.mode) setModeUI(msg.mode);
+    if (typeof msg.targetLaps === 'number') setLapsUI(msg.targetLaps);
+    if (typeof msg.fps === 'number') {
+      document.getElementById('consoleGateFps').textContent =
+        msg.sensorMode === 'audio' ? '100 Hz AUDIO' : `${msg.fps} FPS`;
     }
 
     state.status = msg.status || 'idle';
@@ -867,7 +1030,6 @@ document.getElementById('bufferToggle').addEventListener('change', (e) => {
   if (!engine.bufferEnabled) engine.ringBuffer = [];
 });
 
-// Support ?console=1 URL param so laptop can jump straight into Console mode
 const params = new URLSearchParams(window.location.search);
 if (params.get('console') === '1') {
   applyRoleUI('console');

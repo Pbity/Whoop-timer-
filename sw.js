@@ -1,4 +1,4 @@
-const CACHE_NAME = 'whooptimer-fpv-v2.1';
+const CACHE_NAME = 'whooptimer-fpv-v2.2';
 const ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const ASSETS = [
   './js/audio.js',
   './js/audio_sensor.js',
   './js/vision.js',
+  './js/chart.js',
   './js/remote.js',
   './js/app.js',
   './icon-192.png',
@@ -26,7 +27,6 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Network-first: always grab latest version when online, fallback to cache offline
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   event.respondWith(
