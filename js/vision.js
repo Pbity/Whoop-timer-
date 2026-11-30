@@ -4,7 +4,6 @@ export class GateVisionEngine {
     this.overlay = overlayCanvas;
     this.overlayCtx = overlayCanvas.getContext('2d');
 
-    // Ultra-lightweight processing canvas (96x54) to prevent GPU->CPU readback bottleneck at 60 FPS
     this.procW = 96;
     this.procH = 54;
     this.procCanvas = document.createElement('canvas');
@@ -14,21 +13,19 @@ export class GateVisionEngine {
 
     this.bgLuma = null;
     this.facingMode = 'environment';
-    this.targetFps = 60;
-    this.targetRes = '1280x720';
+    // Default to 30 FPS @ 640x480 for rock-solid stability on Android Chrome
+    this.targetFps = 30;
+    this.targetRes = '640x480';
 
-    // ROI in percentages (0..100)
     this.roi = { x: 15, y: 15, w: 70, h: 70 };
     this.pixelDiffThreshold = 28;
     this.triggerAreaPercent = 4.5;
     this.autoAdaptBg = true;
     this.bufferEnabled = true;
 
-    // Fast raw ImageData ring buffer (only 96x54 = ~20 KB per frame)
     this.ringBuffer = [];
     this.maxBufferFrames = 30;
 
-    // Diagnostics
     this.streamSettings = { width: 0, height: 0, frameRate: 0 };
     this.maxCapFps = null;
     this.measuredFps = 0;
@@ -43,13 +40,21 @@ export class GateVisionEngine {
 
   parseRes(resStr) {
     const [w, h] = resStr.split('x').map(Number);
-    return { width: w || 1280, height: h || 720 };
+    return { width: w || 640, height: h || 480 };
+  }
+
+  stopCamera() {
+    if (this.video.srcObject) {
+      this.video.srcObject.getTracks().forEach((t) => t.stop());
+      this.video.srcObject = null;
+    }
+    this.video.pause();
+    this.measuredFps = 0;
+    this.frameTimestamps = [];
   }
 
   async startCamera() {
-    if (this.video.srcObject) {
-      this.video.srcObject.getTracks().forEach((t) => t.stop());
-    }
+    this.stopCamera();
     const { width, height } = this.parseRes(this.targetRes);
 
     const constraints = {
@@ -93,10 +98,7 @@ export class GateVisionEngine {
   }
 
   loadTestVideo(file) {
-    if (this.video.srcObject) {
-      this.video.srcObject.getTracks().forEach((t) => t.stop());
-      this.video.srcObject = null;
-    }
+    this.stopCamera();
     this.video.src = URL.createObjectURL(file);
     this.video.loop = true;
     this.video.muted = true;
@@ -136,8 +138,7 @@ export class GateVisionEngine {
   _tick(nowPerf) {
     if (!this.running) return;
 
-    if (this.video.readyState >= 2 && this.video.videoWidth > 0) {
-      // Measure real FPS over 1-second sliding window
+    if (this.video.readyState >= 2 && this.video.videoWidth > 0 && !this.video.paused) {
       this.frameTimestamps.push(nowPerf);
       while (this.frameTimestamps.length > 0 && nowPerf - this.frameTimestamps[0] > 1000) {
         this.frameTimestamps.shift();
@@ -156,7 +157,6 @@ export class GateVisionEngine {
       const rw = Math.max(4, Math.min(this.procW - rx, Math.floor((this.roi.w / 100) * this.procW)));
       const rh = Math.max(4, Math.min(this.procH - ry, Math.floor((this.roi.h / 100) * this.procH)));
 
-      // Read ONLY the ROI sub-rectangle when buffer is off, or full 96x54 when buffer is on
       let data, readW, offsetX, offsetY;
       let fullImgData = null;
 
@@ -195,7 +195,6 @@ export class GateVisionEngine {
       const motionPercent = sampled > 0 ? (changed / sampled) * 100 : 0;
       this.lastMotionPercent = motionPercent;
 
-      // Slow background adaptation when gate is quiet
       if (this.autoAdaptBg && motionPercent < this.triggerAreaPercent * 0.4) {
         const alpha = 0.015;
         for (let y = 0; y < rh; y++) {
@@ -229,6 +228,14 @@ export class GateVisionEngine {
           rx, ry, rw, rh
         });
       }
+    } else if (this.onFrameProcessed) {
+      // Keep UI clock ticking in Console/Laptop mode when camera is off
+      this.onFrameProcessed({
+        nowPerf,
+        motionPercent: 0,
+        measuredFps: 0,
+        rx: 0, ry: 0, rw: 0, rh: 0
+      });
     }
 
     this._scheduleNext();

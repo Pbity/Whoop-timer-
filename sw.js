@@ -1,4 +1,4 @@
-const CACHE_NAME = 'whooptimer-fpv-v1.2';
+const CACHE_NAME = 'whooptimer-fpv-v2.0';
 const ASSETS = [
   './',
   './index.html',
@@ -6,10 +6,12 @@ const ASSETS = [
   './css/styles.css',
   './js/audio.js',
   './js/vision.js',
+  './js/remote.js',
   './js/app.js',
   './icon-192.png',
   './icon-512.png',
-  'https://cdn.tailwindcss.com'
+  'https://cdn.tailwindcss.com',
+  'https://unpkg.com/mqtt/dist/mqtt.min.js'
 ];
 
 self.addEventListener('install', (event) => {

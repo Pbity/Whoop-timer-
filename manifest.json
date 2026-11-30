@@ -1,7 +1,7 @@
 {
-  "name": "WhoopTimer FPV PWA",
+  "name": "WhoopTimer FPV v2.0",
   "short_name": "WhoopTimer",
-  "description": "Wizyjny Lap Timer dla dronów FPV Whoop z testowaniem wysokiego FPS i lektorem głosowym",
+  "description": "Wizyjny Lap Timer FPV dla Whoopów ze zdalnym sterowaniem z laptopa (MQTT)",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

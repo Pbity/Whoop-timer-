@@ -1,13 +1,16 @@
 import { GateVisionEngine } from './vision.js';
 import { playTone, playLapBeep, playRaceFinishTone, speakText } from './audio.js';
+import { RemoteLink } from './remote.js';
 
 const video = document.getElementById('cameraVideo');
 const overlay = document.getElementById('overlayCanvas');
 const engine = new GateVisionEngine(video, overlay);
+const remote = new RemoteLink();
 
 const state = {
+  role: 'gate', // 'gate' (Telefon przy bramce) | 'console' (Laptop / Pilot)
   mode: 'flyby', // 'flyby' | 'countdown'
-  targetLaps: 0, // 0 = unlimited practice, 3, 5, 10
+  targetLaps: 0,
   minLapSec: 3.0,
   voiceEnabled: true,
 
@@ -16,10 +19,14 @@ const state = {
   lastPassPerfMs: 0,
   laps: [],
   bestLapMs: Infinity,
-  editingLap: null
+  editingLap: null,
+
+  // Remote gate telemetry shown on Console (Laptop)
+  remoteGateFps: 0,
+  remoteGateStatusText: 'Oczekiwanie na bramkę...'
 };
 
-// Register PWA Service Worker
+// PWA Service Worker
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').then((r) => r.update()).catch(() => {});
@@ -60,6 +67,7 @@ function updateStatusHeader(label, colorClass, dotClass) {
 }
 
 async function applyCameraConfig() {
+  if (state.role === 'console') return;
   updateStatusHeader('Uruchamianie kamery...', 'text-amber-400', 'bg-amber-400');
   const res = await engine.startCamera();
   if (res.ok) {
@@ -73,21 +81,41 @@ async function applyCameraConfig() {
   }
 }
 
-// Frame callback from Vision Engine
+function broadcastStateToConsole(eventType = 'STATE_SYNC', extra = {}) {
+  if (state.role !== 'gate' || !remote.connected) return;
+  remote.send({
+    type: eventType,
+    status: state.status,
+    mode: state.mode,
+    targetLaps: state.targetLaps,
+    laps: state.laps.map((l) => ({
+      lapNum: l.lapNum,
+      lapMs: l.lapMs,
+      totalMs: l.totalMs,
+      isBest: l.isBest
+    })),
+    bestLapMs: state.bestLapMs < Infinity ? state.bestLapMs : null,
+    fps: engine.measuredFps,
+    elapsedCurrentMs: state.status === 'running' ? Math.max(0, performance.now() - state.lastPassPerfMs) : 0,
+    elapsedTotalMs: state.status === 'running' ? Math.max(0, performance.now() - state.raceStartPerfMs) : 0,
+    ...extra
+  });
+}
+
+// Vision & Timer loop
 engine.startLoop(({ nowPerf, motionPercent, measuredFps }) => {
-  // Update live HUD diagnostics
-  document.getElementById('liveFpsBadge').textContent =
-    `${measuredFps} FPS (cel: ${engine.targetFps})`;
-  document.getElementById('liveFpsBadge').className =
-    measuredFps >= 50
-      ? 'px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono font-black text-[11px]'
-      : 'px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 font-mono font-black text-[11px]';
+  if (state.role === 'gate') {
+    document.getElementById('liveFpsBadge').textContent = `${measuredFps} FPS (cel: ${engine.targetFps})`;
+    document.getElementById('liveFpsBadge').className =
+      measuredFps >= 28
+        ? 'px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono font-black text-[11px]'
+        : 'px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 font-mono font-black text-[11px]';
 
-  document.getElementById('motionPercentLabel').textContent = `${motionPercent.toFixed(1)}%`;
-  document.getElementById('motionBar').style.width =
-    `${Math.min(100, (motionPercent / engine.triggerAreaPercent) * 100)}%`;
+    document.getElementById('motionPercentLabel').textContent = `${motionPercent.toFixed(1)}%`;
+    document.getElementById('motionBar').style.width =
+      `${Math.min(100, (motionPercent / engine.triggerAreaPercent) * 100)}%`;
+  }
 
-  // Update main clock
   if (state.status === 'running') {
     const currentLapMs = nowPerf - state.lastPassPerfMs;
     const totalMs = nowPerf - state.raceStartPerfMs;
@@ -95,13 +123,14 @@ engine.startLoop(({ nowPerf, motionPercent, measuredFps }) => {
     document.getElementById('totalTimeDisplay').textContent = formatMs(totalMs);
   }
 
+  if (state.role !== 'gate') return;
+
   const inCooldown =
     state.status === 'running' && (nowPerf - state.lastPassPerfMs) < state.minLapSec * 1000;
   const isArmed =
     state.status === 'armed_wait_start' || (state.status === 'running' && !inCooldown);
   const triggered = isArmed && motionPercent >= engine.triggerAreaPercent;
 
-  // Cooldown bar
   const cdBadge = document.getElementById('cooldownBadge');
   if (inCooldown) {
     const left = (state.minLapSec * 1000 - (nowPerf - state.lastPassPerfMs)) / 1000;
@@ -120,13 +149,13 @@ engine.startLoop(({ nowPerf, motionPercent, measuredFps }) => {
 
 function handleGatePass(nowPerf) {
   if (state.status === 'armed_wait_start') {
-    // Fly-by start!
     state.status = 'running';
     state.raceStartPerfMs = nowPerf;
     state.lastPassPerfMs = nowPerf;
     playTone(1320, 180, 'triangle', 0.3);
     speakText('Start!', state.voiceEnabled);
     updateStatusHeader('LOT W TOKU — BRAMKA AKTYWNA', 'text-emerald-400', 'bg-emerald-400 animate-ping');
+    broadcastStateToConsole('RACE_STARTED');
     return;
   }
 
@@ -172,6 +201,7 @@ function handleGatePass(nowPerf) {
 
     updateStatsUI();
     renderLapsList();
+    broadcastStateToConsole(isRaceDone ? 'RACE_FINISHED' : 'LAP_RECORDED', { lastLapMs: lapMs, lastLapNum: lapNum, lastIsBest: isBest });
   }
 }
 
@@ -204,6 +234,7 @@ function renderLapsList() {
   container.innerHTML = '';
 
   state.laps.forEach((lap, idx) => {
+    const hasFrames = lap.frames && lap.frames.length > 0;
     const row = document.createElement('div');
     row.className = 'bg-slate-950 border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-3';
     row.innerHTML = `
@@ -219,9 +250,11 @@ function renderLapsList() {
           ${formatMs(lap.lapMs)}
         </div>
       </div>
-      <button data-lap-idx="${idx}" class="view-frame-btn px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-extrabold uppercase ${!engine.bufferEnabled ? 'opacity-40' : ''}">
-        Klatki
-      </button>
+      ${hasFrames ? `
+        <button data-lap-idx="${idx}" class="view-frame-btn px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-extrabold uppercase">
+          Klatki
+        </button>
+      ` : '<span class="text-[10px] text-slate-500 uppercase font-bold">Zdalnie</span>'}
     `;
     container.appendChild(row);
   });
@@ -234,7 +267,7 @@ function renderLapsList() {
   });
 }
 
-// Photo-Finish Modal (renders raw ImageData directly to canvas)
+// Photo-Finish Modal
 const frameModal = document.getElementById('frameModal');
 const frameCanvas = document.getElementById('modalFrameCanvas');
 const frameCtx = frameCanvas.getContext('2d');
@@ -271,21 +304,8 @@ document.getElementById('framePrevBtn').addEventListener('click', () => renderMo
 document.getElementById('frameNextBtn').addEventListener('click', () => renderModalFrame(Number(frameSlider.value) + 1));
 document.getElementById('closeFrameModalBtn').addEventListener('click', () => frameModal.classList.add('hidden'));
 
-// Controls
+// Calibration & Race Controls
 let countdownTimer = null;
-function resetSession() {
-  if (countdownTimer) clearInterval(countdownTimer);
-  state.status = 'idle';
-  state.laps = [];
-  state.bestLapMs = Infinity;
-  document.getElementById('currentLapDisplay').textContent = '00.00 s';
-  document.getElementById('totalTimeDisplay').textContent = '00.00 s';
-  document.getElementById('armGateBtn').textContent = 'UZBRÓJ BRAMKĘ (START)';
-  updateStatsUI();
-  renderLapsList();
-  updateStatusHeader('Gotowy — skalibruj pustą bramkę', 'text-slate-400', 'bg-slate-500');
-}
-
 let calTimer = null;
 const calibrateBgBtn = document.getElementById('calibrateBgBtn');
 
@@ -297,13 +317,12 @@ function cancelCalibrationCountdown() {
   calibrateBgBtn.textContent = 'Skalibruj pustą bramkę (Opóźnienie 5 s)';
 }
 
-calibrateBgBtn.addEventListener('click', () => {
+function triggerCalibrationLocal() {
   if (calTimer) {
     cancelCalibrationCountdown();
     updateStatusHeader('Anulowano kalibrację tła', 'text-slate-400', 'bg-slate-500');
     return;
   }
-
   let sec = 5;
   calibrateBgBtn.textContent = `ODEJDŹ OD BRAMKI... (${sec} s) — Kliknij, by anulować`;
   updateStatusHeader(`Kalibracja tła za ${sec} s...`, 'text-amber-400', 'bg-amber-400');
@@ -322,23 +341,43 @@ calibrateBgBtn.addEventListener('click', () => {
         setTimeout(() => playTone(1174, 140, 'triangle', 0.25), 100);
         speakText('Tło zapisane', state.voiceEnabled);
         updateStatusHeader('Zapisano tło pustej bramki', 'text-sky-400', 'bg-sky-400');
+        broadcastStateToConsole('BG_CALIBRATED');
       }
     }
   }, 1000);
-});
+}
 
-document.getElementById('armGateBtn').addEventListener('click', () => {
-  if (state.status === 'running' || state.status === 'armed_wait_start') {
-    // Stop current session
+function resetSessionLocal() {
+  if (countdownTimer) clearInterval(countdownTimer);
+  state.status = 'idle';
+  state.laps = [];
+  state.bestLapMs = Infinity;
+  document.getElementById('currentLapDisplay').textContent = '00.00 s';
+  document.getElementById('totalTimeDisplay').textContent = '00.00 s';
+  document.getElementById('armGateBtn').textContent = 'UZBRÓJ BRAMKĘ (START)';
+  updateStatsUI();
+  renderLapsList();
+  updateStatusHeader(
+    state.role === 'console' ? 'Konsola gotowa (Zdalne sterowanie)' : 'Gotowy — skalibruj pustą bramkę',
+    'text-slate-400',
+    'bg-slate-500'
+  );
+  broadcastStateToConsole('STATE_SYNC');
+}
+
+function armOrStopGateLocal() {
+  if (state.status === 'running' || state.status === 'armed_wait_start' || state.status === 'countdown') {
+    if (countdownTimer) clearInterval(countdownTimer);
     state.status = 'finished';
     document.getElementById('armGateBtn').textContent = 'UZBRÓJ BRAMKĘ (START)';
     updateStatusHeader('Sesja zatrzymana', 'text-amber-400', 'bg-amber-400');
+    broadcastStateToConsole('STATE_SYNC');
     return;
   }
 
-  resetSession();
+  resetSessionLocal();
   cancelCalibrationCountdown();
-  if (!engine.bgLuma) {
+  if (!engine.bgLuma && state.role === 'gate') {
     engine.calibrateBackground();
   }
 
@@ -348,14 +387,15 @@ document.getElementById('armGateBtn').addEventListener('click', () => {
     playTone(880, 120, 'sine', 0.25);
     speakText('Bramka uzbrojona. Leć!', state.voiceEnabled);
     updateStatusHeader('UZBROJONA — CZEKAM NA 1. PRZELOT', 'text-orange-400', 'bg-orange-400 animate-ping');
+    broadcastStateToConsole('GATE_ARMED');
   } else {
-    // Countdown start (3..2..1..GO)
     state.status = 'countdown';
     document.getElementById('armGateBtn').textContent = 'ANULUJ';
     let sec = 3;
     updateStatusHeader(`ODLICZANIE: ${sec}...`, 'text-amber-400', 'bg-amber-400');
     playTone(600, 120, 'sine', 0.25);
     speakText('Trzy', state.voiceEnabled);
+    broadcastStateToConsole('COUNTDOWN_TICK', { sec });
 
     countdownTimer = setInterval(() => {
       sec--;
@@ -363,6 +403,7 @@ document.getElementById('armGateBtn').addEventListener('click', () => {
         updateStatusHeader(`ODLICZANIE: ${sec}...`, 'text-amber-400', 'bg-amber-400');
         playTone(600, 120, 'sine', 0.25);
         speakText(sec === 2 ? 'Dwa' : 'Jeden', state.voiceEnabled);
+        broadcastStateToConsole('COUNTDOWN_TICK', { sec });
       } else {
         clearInterval(countdownTimer);
         state.status = 'running';
@@ -373,42 +414,253 @@ document.getElementById('armGateBtn').addEventListener('click', () => {
         speakText('Start!', state.voiceEnabled);
         document.getElementById('armGateBtn').textContent = 'ZATRZYMAJ SESJĘ';
         updateStatusHeader('LOT W TOKU — BRAMKA AKTYWNA', 'text-emerald-400', 'bg-emerald-400 animate-ping');
+        broadcastStateToConsole('RACE_STARTED');
       }
     }, 1000);
   }
+}
+
+// UI Button Actions (Smart routing: Gate executes locally, Console sends MQTT command!)
+calibrateBgBtn.addEventListener('click', () => {
+  if (state.role === 'console') {
+    remote.send({ type: 'CMD_CALIBRATE_BG' });
+    updateStatusHeader('Wysłano polecenie kalibracji tła do bramki...', 'text-amber-400', 'bg-amber-400');
+  } else {
+    triggerCalibrationLocal();
+  }
 });
 
-document.getElementById('resetBtn').addEventListener('click', resetSession);
+document.getElementById('armGateBtn').addEventListener('click', () => {
+  if (state.role === 'console') {
+    remote.send({
+      type: 'CMD_ARM_OR_STOP',
+      mode: state.mode,
+      targetLaps: state.targetLaps
+    });
+  } else {
+    armOrStopGateLocal();
+  }
+});
+
+document.getElementById('resetBtn').addEventListener('click', () => {
+  if (state.role === 'console') {
+    remote.send({ type: 'CMD_RESET' });
+  }
+  resetSessionLocal();
+});
 
 document.getElementById('manualPassBtn').addEventListener('click', () => {
-  if (state.status === 'armed_wait_start' || state.status === 'running') {
+  if (state.role === 'console') {
+    remote.send({ type: 'CMD_MANUAL_PASS' });
+  } else if (state.status === 'armed_wait_start' || state.status === 'running') {
     handleGatePass(performance.now());
   }
 });
 
-// Start mode & Target laps buttons
+// Role Switching (Telefon Bramka vs Laptop Konsola)
+function applyRoleUI(role) {
+  state.role = role;
+  const camSection = document.getElementById('cameraSection');
+  const consoleBanner = document.getElementById('consoleModeBanner');
+  const gateBtn = document.getElementById('roleGateBtn');
+  const consoleBtn = document.getElementById('roleConsoleBtn');
+
+  if (role === 'console') {
+    engine.stopCamera();
+    camSection.classList.add('hidden');
+    consoleBanner.classList.remove('hidden');
+    consoleBtn.className = 'py-2.5 rounded-xl text-xs font-black uppercase bg-indigo-500 text-white transition';
+    gateBtn.className = 'py-2.5 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white transition';
+    updateStatusHeader('Tryb Konsoli (Laptop) — połącz z pokojem bramki', 'text-indigo-300', 'bg-indigo-400');
+  } else {
+    camSection.classList.remove('hidden');
+    consoleBanner.classList.add('hidden');
+    gateBtn.className = 'py-2.5 rounded-xl text-xs font-black uppercase bg-orange-500 text-slate-950 transition';
+    consoleBtn.className = 'py-2.5 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white transition';
+    applyCameraConfig();
+  }
+}
+
+document.getElementById('roleGateBtn').addEventListener('click', () => applyRoleUI('gate'));
+document.getElementById('roleConsoleBtn').addEventListener('click', () => applyRoleUI('console'));
+
+// Remote MQTT Connection
+document.getElementById('connectRemoteBtn').addEventListener('click', () => {
+  const code = document.getElementById('remoteRoomInput').value;
+  const statusEl = document.getElementById('remoteStatusLabel');
+
+  remote.connect(
+    code,
+    (status, room) => {
+      if (status === 'connecting') {
+        statusEl.textContent = `Łączenie z #${room}...`;
+        statusEl.className = 'text-amber-400 font-bold text-xs';
+      } else if (status === 'connected') {
+        statusEl.textContent = `Połączono: Pokój #${room}`;
+        statusEl.className = 'text-emerald-400 font-bold text-xs';
+        if (state.role === 'console') {
+          remote.send({ type: 'CMD_REQUEST_STATE' });
+        } else {
+          broadcastStateToConsole('STATE_SYNC');
+        }
+      } else {
+        statusEl.textContent = 'Rozłączono';
+        statusEl.className = 'text-rose-400 font-bold text-xs';
+      }
+    },
+    (msg) => handleRemoteMessage(msg)
+  );
+});
+
+function handleRemoteMessage(msg) {
+  // 1. Messages received by PHONE GATE from LAPTOP CONSOLE
+  if (state.role === 'gate') {
+    if (msg.type === 'CMD_REQUEST_STATE') {
+      broadcastStateToConsole('STATE_SYNC');
+    } else if (msg.type === 'CMD_CALIBRATE_BG') {
+      triggerCalibrationLocal();
+    } else if (msg.type === 'CMD_ARM_OR_STOP') {
+      if (msg.mode) setModeUI(msg.mode);
+      if (typeof msg.targetLaps === 'number') setLapsUI(msg.targetLaps);
+      armOrStopGateLocal();
+    } else if (msg.type === 'CMD_RESET') {
+      resetSessionLocal();
+    } else if (msg.type === 'CMD_MANUAL_PASS') {
+      if (state.status === 'armed_wait_start' || state.status === 'running') {
+        handleGatePass(performance.now());
+      }
+    } else if (msg.type === 'CMD_SET_CONFIG') {
+      if (msg.mode) setModeUI(msg.mode);
+      if (typeof msg.targetLaps === 'number') setLapsUI(msg.targetLaps);
+    }
+    return;
+  }
+
+  // 2. Messages received by LAPTOP CONSOLE from PHONE GATE
+  if (state.role === 'console') {
+    if (msg.mode) setModeUI(msg.mode);
+    if (typeof msg.targetLaps === 'number') setLapsUI(msg.targetLaps);
+
+    if (typeof msg.fps === 'number') {
+      document.getElementById('consoleGateFps').textContent = `${msg.fps} FPS`;
+    }
+
+    if (msg.type === 'BG_CALIBRATED') {
+      playTone(880, 90, 'triangle', 0.2);
+      updateStatusHeader('Bramka (Telefon): Tło skalibrowane!', 'text-sky-400', 'bg-sky-400');
+      return;
+    }
+
+    if (msg.type === 'COUNTDOWN_TICK') {
+      state.status = 'countdown';
+      document.getElementById('armGateBtn').textContent = 'ANULUJ';
+      updateStatusHeader(`ODLICZANIE NA BRAMCE: ${msg.sec}...`, 'text-amber-400', 'bg-amber-400');
+      playTone(600, 120, 'sine', 0.25);
+      speakText(msg.sec === 3 ? 'Trzy' : (msg.sec === 2 ? 'Dwa' : 'Jeden'), state.voiceEnabled);
+      return;
+    }
+
+    // Sync state & laps
+    state.status = msg.status || 'idle';
+    state.laps = msg.laps || [];
+    state.bestLapMs = msg.bestLapMs || Infinity;
+
+    const now = performance.now();
+    if (state.status === 'running') {
+      state.lastPassPerfMs = now - (msg.elapsedCurrentMs || 0);
+      state.raceStartPerfMs = now - (msg.elapsedTotalMs || 0);
+      document.getElementById('armGateBtn').textContent = 'ZATRZYMAJ SESJĘ';
+      updateStatusHeader('LOT W TOKU — ODBIERAM CZASY Z BRAMKI', 'text-emerald-400', 'bg-emerald-400 animate-ping');
+    } else if (state.status === 'armed_wait_start') {
+      document.getElementById('armGateBtn').textContent = 'ZATRZYMAJ SESJĘ';
+      updateStatusHeader('BRAMKA UZBROJONA — CZEKAM NA 1. PRZELOT', 'text-orange-400', 'bg-orange-400 animate-ping');
+    } else if (state.status === 'finished') {
+      document.getElementById('armGateBtn').textContent = 'UZBRÓJ BRAMKĘ (START)';
+      updateStatusHeader(`ZAKOŃCZONO (${state.laps.length} okr.)`, 'text-sky-400', 'bg-sky-400');
+    } else {
+      document.getElementById('armGateBtn').textContent = 'UZBRÓJ BRAMKĘ (START)';
+      document.getElementById('currentLapDisplay').textContent = '00.00 s';
+      document.getElementById('totalTimeDisplay').textContent = '00.00 s';
+      updateStatusHeader('Bramka gotowa — połączono', 'text-emerald-400', 'bg-emerald-400');
+    }
+
+    if (msg.type === 'RACE_STARTED') {
+      playTone(1320, 220, 'triangle', 0.3);
+      speakText('Start!', state.voiceEnabled);
+    } else if (msg.type === 'LAP_RECORDED' && msg.lastLapMs) {
+      playLapBeep(msg.lastIsBest);
+      const secSpoken = (msg.lastLapMs / 1000).toFixed(1).replace('.', ' koma ');
+      speakText(
+        msg.lastIsBest ? `Okrążenie ${msg.lastLapNum}. ${secSpoken}. Rekord!` : `Okrążenie ${msg.lastLapNum}. ${secSpoken}.`,
+        state.voiceEnabled
+      );
+    } else if (msg.type === 'RACE_FINISHED') {
+      playRaceFinishTone();
+      speakText('Meta!', state.voiceEnabled);
+    }
+
+    updateStatsUI();
+    renderLapsList();
+  }
+}
+
+// Export CSV
+document.getElementById('exportCsvBtn').addEventListener('click', () => {
+  if (state.laps.length === 0) return;
+  const rows = [['Okrążenie', 'Czas okrążenia (s)', 'Czas łączny (s)', 'Rekord']];
+  [...state.laps].reverse().forEach((l) => {
+    rows.push([
+      l.lapNum,
+      (l.lapMs / 1000).toFixed(2),
+      (l.totalMs / 1000).toFixed(2),
+      l.isBest ? 'TAK' : ''
+    ]);
+  });
+  const csvContent = rows.map((r) => r.join(',')).join('\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `whooptimer_laps_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+// Mode & Laps UI helpers
+function setModeUI(mode) {
+  state.mode = mode;
+  document.querySelectorAll('.mode-btn').forEach((b) => {
+    b.className = b.getAttribute('data-mode') === mode
+      ? 'mode-btn py-2 rounded-xl text-xs font-black uppercase bg-orange-500 text-slate-950'
+      : 'mode-btn py-2 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white';
+  });
+}
+
+function setLapsUI(laps) {
+  state.targetLaps = Number(laps);
+  document.querySelectorAll('.laps-btn').forEach((b) => {
+    b.className = Number(b.getAttribute('data-laps')) === state.targetLaps
+      ? 'laps-btn py-2 rounded-xl text-xs font-black uppercase bg-sky-500 text-slate-950'
+      : 'laps-btn py-2 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white';
+  });
+  updateStatsUI();
+}
+
 document.querySelectorAll('.mode-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
-    state.mode = btn.getAttribute('data-mode');
-    document.querySelectorAll('.mode-btn').forEach((b) => {
-      b.className = 'mode-btn py-2 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white';
-    });
-    btn.className = 'mode-btn py-2 rounded-xl text-xs font-black uppercase bg-orange-500 text-slate-950';
+    setModeUI(btn.getAttribute('data-mode'));
+    if (state.role === 'console') remote.send({ type: 'CMD_SET_CONFIG', mode: state.mode, targetLaps: state.targetLaps });
   });
 });
 
 document.querySelectorAll('.laps-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
-    state.targetLaps = Number(btn.getAttribute('data-laps'));
-    document.querySelectorAll('.laps-btn').forEach((b) => {
-      b.className = 'laps-btn py-2 rounded-xl text-xs font-bold uppercase text-slate-400 hover:text-white';
-    });
-    btn.className = 'laps-btn py-2 rounded-xl text-xs font-black uppercase bg-sky-500 text-slate-950';
-    updateStatsUI();
+    setLapsUI(Number(btn.getAttribute('data-laps')));
+    if (state.role === 'console') remote.send({ type: 'CMD_SET_CONFIG', mode: state.mode, targetLaps: state.targetLaps });
   });
 });
 
-// Settings Modal & Live FPS Tester
+// Settings Modal
 const settingsModal = document.getElementById('settingsModal');
 document.getElementById('openSettingsBtn').addEventListener('click', () => settingsModal.classList.remove('hidden'));
 document.getElementById('closeSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
@@ -442,7 +694,6 @@ document.getElementById('videoUploadInput').addEventListener('change', (e) => {
   settingsModal.classList.add('hidden');
 });
 
-// Sliders
 const bindSlider = (id, valId, suffix, onChange) => {
   const el = document.getElementById(id);
   const out = document.getElementById(valId);
@@ -471,5 +722,5 @@ document.getElementById('bufferToggle').addEventListener('change', (e) => {
   if (!engine.bufferEnabled) engine.ringBuffer = [];
 });
 
-// Start camera on load
+// Start in Gate mode by default
 applyCameraConfig();
